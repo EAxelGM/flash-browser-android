@@ -90,8 +90,8 @@ class MainActivity : AppCompatActivity() {
                     mediaPlaybackRequiresUserGesture = false
                     useWideViewPort = true
                     loadWithOverviewMode = true
-                    setSupportZoom(true)
-                    builtInZoomControls = true
+                    setSupportZoom(false)
+                    builtInZoomControls = false
                     displayZoomControls = false
                     mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                     userAgentString = desktopUserAgent
@@ -377,6 +377,11 @@ class MainActivity : AppCompatActivity() {
             }
 
             btnMode.setOnClickListener {
+                if (isDragging) {
+                    isDragging = false
+                    dispatchJsMouse("mouseup", cursorX, cursorY)
+                    btnDrag.text = "Arrastrar: OFF"
+                }
                 mouseMode = !mouseMode
                 if (mouseMode) {
                     touchPad.visibility = View.VISIBLE
@@ -573,7 +578,11 @@ class MainActivity : AppCompatActivity() {
                     if (inner) el = inner;
                 }
                 if (!el) return;
-                var opts = {bubbles:true, cancelable:true, view:window, clientX:$x, clientY:$y, button:0, buttons:$buttons};
+                var opts = {
+                    bubbles:true, cancelable:true, composed:true, view:window,
+                    clientX:$x, clientY:$y, button:0, buttons:$buttons,
+                    pointerId:1, pointerType:'mouse', isPrimary:true
+                };
                 el.dispatchEvent(new PointerEvent('$pointerType', opts));
                 el.dispatchEvent(new MouseEvent('$type', opts));
             })();
@@ -639,6 +648,7 @@ class MainActivity : AppCompatActivity() {
                         letterbox: "on",
                         polyfills: true,
                         allowScriptAccess: true,
+                        allowFullscreen: true,
                         openUrlMode: "allow"
                     };
 
@@ -720,6 +730,7 @@ class MainActivity : AppCompatActivity() {
                     letterbox: "on",
                     polyfills: true,
                     allowScriptAccess: true,
+                    allowFullscreen: true,
                     openUrlMode: "allow"
                 };
                 $ruffleCode
@@ -760,7 +771,9 @@ class MainActivity : AppCompatActivity() {
                                 player.style.position = 'fixed';
                                 player.style.top = '0';
                                 player.style.left = '0';
-                                player.style.zIndex = '5';
+                                player.style.touchAction = 'none';
+                                player.style.pointerEvents = 'auto';
+                                player.style.zIndex = '9999';
                                 document.body.appendChild(player);
                             }
 
@@ -784,9 +797,33 @@ class MainActivity : AppCompatActivity() {
                 var objs = document.querySelectorAll('object, embed, ruffle-object, ruffle-embed, ruffle-player, iframe');
                 console.warn('SWF/Container count: ' + objs.length);
                 objs.forEach(function(el, i) {
-                    var info = el.tagName + ' src=' + (el.src || el.data || '');
-                    console.warn('[' + i + '] ' + info);
+                    var r = el.getBoundingClientRect();
+                    var cs = window.getComputedStyle(el);
+                    console.warn('[' + i + '] ' + el.tagName + ' ' + Math.round(r.width) + 'x' + Math.round(r.height) +
+                        ' z=' + cs.zIndex + ' pe=' + cs.pointerEvents + ' ta=' + cs.touchAction +
+                        ' hasShadow=' + !!el.shadowRoot + ' fsEnabled=' + el.fullscreenEnabled);
+                    if (el.shadowRoot) {
+                        var cv = el.shadowRoot.querySelector('canvas');
+                        if (cv) {
+                            var ccs = window.getComputedStyle(cv);
+                            console.warn('  canvas ta=' + ccs.touchAction + ' pe=' + ccs.pointerEvents);
+                        }
+                    }
                 });
+                if (!window.__touchProbeInstalled) {
+                    window.__touchProbeInstalled = true;
+                    ['touchstart','pointerdown','pointermove','pointercancel','mousedown'].forEach(function(ev){
+                        window.addEventListener(ev, function(e){
+                            if (ev === 'pointermove' && Math.random() > 0.08) return;
+                            var t = e.composedPath ? e.composedPath()[0] : e.target;
+                            console.warn('[EV] ' + ev + ' tag=' + (t && t.tagName) +
+                                ' pt=' + e.pointerType + ' id=' + e.pointerId +
+                                ' prim=' + e.isPrimary + ' def=' + e.defaultPrevented +
+                                ' xy=' + Math.round(e.clientX || 0) + ',' + Math.round(e.clientY || 0));
+                        }, true);
+                    });
+                    console.warn('Touch probe activo');
+                }
             })();
         """.trimIndent()
         webView?.evaluateJavascript(js, null)
