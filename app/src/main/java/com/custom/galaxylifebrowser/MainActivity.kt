@@ -124,26 +124,43 @@ class MainActivity : AppCompatActivity() {
                         request: WebResourceRequest?
                     ): android.webkit.WebResourceResponse? {
                         val urlStr = request?.url?.toString() ?: return null
-                        if (urlStr.contains("cdn.jsdelivr.net/npm/@ruffle-rs/ruffle/") && urlStr.endsWith(".wasm")) {
-                            return try {
-                                val conn = java.net.URL(urlStr).openConnection() as java.net.HttpURLConnection
-                                conn.connectTimeout = 10000
-                                conn.readTimeout = 15000
-                                val inputStream = conn.inputStream
-                                val headers = mapOf(
-                                    "Access-Control-Allow-Origin" to "*",
-                                    "Cross-Origin-Resource-Policy" to "cross-origin"
-                                )
-                                android.webkit.WebResourceResponse(
-                                    "application/wasm",
+                        val method = request.method ?: "GET"
+
+                        if (urlStr.contains(".wasm") || urlStr.contains("Star.swf")) {
+                            appendLog("[INTERCEPT] $method $urlStr")
+                            val corsHeaders = mapOf(
+                                "Access-Control-Allow-Origin" to "*",
+                                "Access-Control-Allow-Methods" to "GET, POST, OPTIONS",
+                                "Access-Control-Allow-Headers" to "*",
+                                "Cross-Origin-Resource-Policy" to "cross-origin"
+                            )
+
+                            if (method.equals("OPTIONS", ignoreCase = true)) {
+                                return android.webkit.WebResourceResponse(
+                                    "text/plain",
                                     "UTF-8",
                                     200,
                                     "OK",
-                                    headers,
-                                    inputStream
+                                    corsHeaders,
+                                    java.io.ByteArrayInputStream(ByteArray(0))
+                                )
+                            }
+
+                            return try {
+                                val conn = java.net.URL(urlStr).openConnection() as java.net.HttpURLConnection
+                                conn.connectTimeout = 10000
+                                conn.readTimeout = 20000
+                                val mime = if (urlStr.contains(".wasm")) "application/wasm" else "application/x-shockwave-flash"
+                                android.webkit.WebResourceResponse(
+                                    mime,
+                                    "UTF-8",
+                                    200,
+                                    "OK",
+                                    corsHeaders,
+                                    conn.inputStream
                                 )
                             } catch (e: Exception) {
-                                appendLog("[WASM_ERR] ${e.message}")
+                                appendLog("[INTERCEPT_ERR] ${e.message}")
                                 null
                             }
                         }
