@@ -394,39 +394,46 @@ class MainActivity : AppCompatActivity() {
             (function(){
                 try {
                     if (!navigator.mimeTypes || !navigator.mimeTypes['application/x-shockwave-flash']) {
+                        const fakeMime = {
+                            type: 'application/x-shockwave-flash',
+                            suffixes: 'swf',
+                            description: 'Shockwave Flash'
+                        };
                         const fakePlugin = {
                             name: 'Shockwave Flash',
                             filename: 'pepflashplayer.dll',
                             description: 'Shockwave Flash 32.0 r0',
                             length: 1,
-                            0: { type: 'application/x-shockwave-flash', suffixes: 'swf', description: 'Shockwave Flash' }
+                            0: fakeMime,
+                            item: function(i) { return i === 0 ? fakeMime : null; },
+                            namedItem: function(n) { return n === 'application/x-shockwave-flash' ? fakeMime : null; }
                         };
-                        const fakeMime = {
-                            type: 'application/x-shockwave-flash',
-                            suffixes: 'swf',
-                            description: 'Shockwave Flash',
-                            enabledPlugin: fakePlugin
-                        };
+                        fakeMime.enabledPlugin = fakePlugin;
+
+                        const pluginsArr = [fakePlugin];
+                        pluginsArr['Shockwave Flash'] = fakePlugin;
+                        pluginsArr.item = function(i) { return i === 0 ? fakePlugin : null; };
+                        pluginsArr.namedItem = function(n) { return n === 'Shockwave Flash' ? fakePlugin : null; };
+                        pluginsArr.refresh = function() {};
+
+                        const mimesArr = [fakeMime];
+                        mimesArr['application/x-shockwave-flash'] = fakeMime;
+                        mimesArr.item = function(i) { return i === 0 ? fakeMime : null; };
+                        mimesArr.namedItem = function(n) { return n === 'application/x-shockwave-flash' ? fakeMime : null; };
+
                         Object.defineProperty(navigator, 'plugins', {
-                            get: () => {
-                                const arr = [fakePlugin];
-                                arr['Shockwave Flash'] = fakePlugin;
-                                return arr;
-                            },
+                            get: () => pluginsArr,
                             configurable: true
                         });
                         Object.defineProperty(navigator, 'mimeTypes', {
-                            get: () => {
-                                const arr = [fakeMime];
-                                arr['application/x-shockwave-flash'] = fakeMime;
-                                return arr;
-                            },
+                            get: () => mimesArr,
                             configurable: true
                         });
                     }
                 } catch(e) { console.error('Spoof error: ' + e); }
             })();
         """.trimIndent()
+
         webView?.evaluateJavascript(spoofJs, null)
 
         // Descargar Ruffle desde Android (Kotlin) e inyectarlo directo para saltarse la CSP
