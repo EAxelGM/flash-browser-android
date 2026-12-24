@@ -65,7 +65,7 @@ class MainActivity : AppCompatActivity() {
             }
             CookieManager.getInstance().apply {
                 setAcceptCookie(true)
-                setAcceptThirdPartyCookies(this@apply, true)
+                setAcceptThirdPartyCookies(webView, true)
             }
             webChromeClient = WebChromeClient()
             webViewClient = object : WebViewClient() {
@@ -227,7 +227,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 if (!el) return;
                 var opts = {bubbles:true, cancelable:true, view:window, clientX:$x, clientY:$y, button:0, buttons:$buttons};
-                el.dispatchEvent(new PointerEvent(type === 'mousemove' ? 'pointermove' : (type === 'mousedown' ? 'pointerdown' : 'pointerup'), opts));
+                el.dispatchEvent(new PointerEvent('$type' === 'mousemove' ? 'pointermove' : ('$type' === 'mousedown' ? 'pointerdown' : 'pointerup'), opts));
                 el.dispatchEvent(new MouseEvent('$type', opts));
             })();
         """.trimIndent()
