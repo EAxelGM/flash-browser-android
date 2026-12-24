@@ -390,7 +390,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun injectFlashSpoofAndRuffle() {
-        val js = """
+        val spoofJs = """
             (function(){
                 try {
                     if (!navigator.mimeTypes || !navigator.mimeTypes['application/x-shockwave-flash']) {
@@ -425,34 +425,40 @@ class MainActivity : AppCompatActivity() {
                         });
                     }
                 } catch(e) { console.error('Spoof error: ' + e); }
-
-                if (!window.__ruffleInjected) {
-                    window.__ruffleInjected = true;
-                    window.RufflePlayer = window.RufflePlayer || {};
-                    window.RufflePlayer.config = {
-                        autoplay: "on",
-                        unmuteOverlay: "hidden",
-                        quality: "medium",
-                        letterbox: "on",
-                        polyfills: true,
-                        allowScriptAccess: true,
-                        openUrlMode: "allow"
-                    };
-                    var s = document.createElement('script');
-                    s.src = 'https://cdn.jsdelivr.net/npm/@ruffle-rs/ruffle';
-                    s.crossOrigin = 'anonymous';
-                    s.onload = function() {
-                        console.warn('Ruffle script loaded OK');
-                    };
-                    s.onerror = function() {
-                        console.error('Ruffle script FAILED to load');
-                    };
-                    (document.head || document.documentElement).appendChild(s);
-                }
             })();
         """.trimIndent()
-        webView?.evaluateJavascript(js, null)
+        webView?.evaluateJavascript(spoofJs, null)
+
+        // Descargar Ruffle desde Android (Kotlin) e inyectarlo directo para saltarse la CSP
+        Thread {
+            try {
+                val ruffleCode = java.net.URL("https://cdn.jsdelivr.net/npm/@ruffle-rs/ruffle/ruffle.js").readText()
+                runOnUiThread {
+                    val initJs = """
+                        if (!window.__ruffleInjected) {
+                            window.__ruffleInjected = true;
+                            window.RufflePlayer = window.RufflePlayer || {};
+                            window.RufflePlayer.config = {
+                                autoplay: "on",
+                                unmuteOverlay: "hidden",
+                                quality: "medium",
+                                letterbox: "on",
+                                polyfills: true,
+                                allowScriptAccess: true,
+                                openUrlMode: "allow"
+                            };
+                            $ruffleCode
+                            console.warn('Ruffle inyectado directo OK (sin CSP)');
+                        }
+                    """.trimIndent()
+                    webView?.evaluateJavascript(initJs, null)
+                }
+            } catch (e: Exception) {
+                appendLog("[RUFFLE_DL_ERR] ${e.message}")
+            }
+        }.start()
     }
+
 
     private fun forceRuffleScan() {
         val js = """
