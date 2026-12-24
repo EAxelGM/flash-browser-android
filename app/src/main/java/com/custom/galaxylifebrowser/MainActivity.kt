@@ -16,7 +16,6 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
-import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
@@ -24,8 +23,6 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -51,7 +48,6 @@ class MainActivity : AppCompatActivity() {
     private var mouseMode = true
     private var isDragging = false
     private var showDebug = false
-    private var controlsVisible = true
     private var cursorX = 500f
     private var cursorY = 300f
     private var lastTouchX = 0f
@@ -90,8 +86,8 @@ class MainActivity : AppCompatActivity() {
                     mediaPlaybackRequiresUserGesture = false
                     useWideViewPort = true
                     loadWithOverviewMode = true
-                    setSupportZoom(false)
-                    builtInZoomControls = false
+                    setSupportZoom(true)
+                    builtInZoomControls = true
                     displayZoomControls = false
                     mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                     userAgentString = desktopUserAgent
@@ -303,14 +299,14 @@ class MainActivity : AppCompatActivity() {
                     420,
                     Gravity.TOP
                 ).apply {
-                    setMargins(12, 12, dp(110), 0)
+                    setMargins(12, 12, 190, 0)
                 }
                 addView(logText)
             }
             root.addView(logScroll)
 
-            // Contenedor principal del panel flotante (derecha)
-            val hudWrapper = LinearLayout(this).apply {
+            // Panel flotante de controles (derecha)
+            val controls = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.END
                 layoutParams = FrameLayout.LayoutParams(
@@ -318,27 +314,8 @@ class MainActivity : AppCompatActivity() {
                     FrameLayout.LayoutParams.WRAP_CONTENT,
                     Gravity.END or Gravity.CENTER_VERTICAL
                 ).apply {
-                    setMargins(0, 0, dp(8), 0)
+                    setMargins(0, 0, 18, 0)
                 }
-            }
-
-            // Botón para ocultar / mostrar todos los controles
-            val btnToggleHud = makeHudButton("Ocultar").apply {
-                background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#CC263238"))
-                    cornerRadius = 18f
-                    setStroke(2, Color.parseColor("#99FFFFFF"))
-                }
-            }
-
-            // Sub-panel con los botones que se pueden esconder
-            val buttonsContainer = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.END
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
             }
 
             val btnMode = makeHudButton("Modo: Ratón")
@@ -347,41 +324,9 @@ class MainActivity : AppCompatActivity() {
             val btnZoomIn = makeHudButton("Zoom +")
             val btnZoomOut = makeHudButton("Zoom -")
             val btnReload = makeHudButton("Recargar")
-            val btnClear = makeHudButton("Limpiar").apply {
-                background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#B32B1A1D"))
-                    cornerRadius = 18f
-                    setStroke(2, Color.parseColor("#80FF9999"))
-                }
-            }
             val btnDebug = makeHudButton("Debug")
 
-            btnToggleHud.setOnClickListener {
-                controlsVisible = !controlsVisible
-                if (controlsVisible) {
-                    buttonsContainer.visibility = View.VISIBLE
-                    btnToggleHud.text = "Ocultar"
-                    btnToggleHud.textSize = 11f
-                    btnToggleHud.alpha = 1f
-                    btnToggleHud.setPadding(dp(10), dp(4), dp(10), dp(4))
-                    (hudWrapper.layoutParams as FrameLayout.LayoutParams).setMargins(0, 0, dp(8), 0)
-                } else {
-                    buttonsContainer.visibility = View.GONE
-                    btnToggleHud.text = "☰"
-                    btnToggleHud.textSize = 15f
-                    btnToggleHud.alpha = 0.55f
-                    btnToggleHud.setPadding(dp(10), dp(8), dp(10), dp(8))
-                    (hudWrapper.layoutParams as FrameLayout.LayoutParams).setMargins(0, 0, dp(4), 0)
-                }
-                hudWrapper.requestLayout()
-            }
-
             btnMode.setOnClickListener {
-                if (isDragging) {
-                    isDragging = false
-                    dispatchJsMouse("mouseup", cursorX, cursorY)
-                    btnDrag.text = "Arrastrar: OFF"
-                }
                 mouseMode = !mouseMode
                 if (mouseMode) {
                     touchPad.visibility = View.VISIBLE
@@ -411,17 +356,6 @@ class MainActivity : AppCompatActivity() {
             btnZoomOut.setOnClickListener { dispatchJsWheel(120, cursorX, cursorY) }
             btnReload.setOnClickListener { webView?.reload() }
 
-            btnClear.setOnClickListener {
-                AlertDialog.Builder(this)
-                    .setTitle("Limpiar datos")
-                    .setMessage("¿Borrar caché, cookies y datos de sesión de la página? Tendrás que volver a iniciar sesión.")
-                    .setPositiveButton("Limpiar") { _, _ ->
-                        clearSiteData(btnDrag)
-                    }
-                    .setNegativeButton("Cancelar", null)
-                    .show()
-            }
-
             btnDebug.setOnClickListener {
                 showDebug = !showDebug
                 logScroll.visibility = if (showDebug) View.VISIBLE else View.GONE
@@ -430,21 +364,17 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            buttonsContainer.addView(btnMode)
-            buttonsContainer.addView(btnClick)
-            buttonsContainer.addView(btnDrag)
-            buttonsContainer.addView(btnZoomIn)
-            buttonsContainer.addView(btnZoomOut)
-            buttonsContainer.addView(btnReload)
-            buttonsContainer.addView(btnClear)
-            buttonsContainer.addView(btnDebug)
-
-            hudWrapper.addView(btnToggleHud)
-            hudWrapper.addView(buttonsContainer)
-            root.addView(hudWrapper)
+            controls.addView(btnMode)
+            controls.addView(btnClick)
+            controls.addView(btnDrag)
+            controls.addView(btnZoomIn)
+            controls.addView(btnZoomOut)
+            controls.addView(btnReload)
+            controls.addView(btnDebug)
+            root.addView(controls)
 
             setContentView(root)
-            hideSystemBars(applyDecorFits = true)
+            hideSystemBars()
             wv.loadUrl("https://galaxylifegame.net")
 
         } catch (e: Throwable) {
@@ -456,71 +386,6 @@ class MainActivity : AppCompatActivity() {
             }
             setContentView(errorText)
         }
-    }
-
-    private fun clearSiteData(btnDrag: Button) {
-        try {
-            val wv = webView ?: return
-            wv.stopLoading()
-            isDragging = false
-            btnDrag.text = "Arrastrar: OFF"
-
-            wv.evaluateJavascript(
-                """
-                (function(){
-                    try { localStorage.clear(); } catch(e){}
-                    try { sessionStorage.clear(); } catch(e){}
-                    try {
-                        if (window.caches && caches.keys) {
-                            caches.keys().then(function(keys){
-                                keys.forEach(function(k){ caches.delete(k); });
-                            });
-                        }
-                    } catch(e){}
-                    try {
-                        if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
-                            navigator.serviceWorker.getRegistrations().then(function(regs){
-                                regs.forEach(function(r){ r.unregister(); });
-                            });
-                        }
-                    } catch(e){}
-                })();
-                """.trimIndent(),
-                null
-            )
-
-            wv.clearCache(true)
-            wv.clearHistory()
-            @Suppress("DEPRECATION")
-            wv.clearFormData()
-            WebStorage.getInstance().deleteAllData()
-
-            cachedRuffleJs = null
-            isDownloadingRuffle = false
-
-            val cm = CookieManager.getInstance()
-            cm.removeAllCookies {
-                try {
-                    cm.flush()
-                } catch (_: Exception) { }
-                runOnUiThread {
-                    appendLog("[CLEAR] Caché, cookies y datos borrados")
-                    Toast.makeText(
-                        this,
-                        "Caché, cookies y datos borrados",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    wv.loadUrl("https://galaxylifegame.net")
-                }
-            }
-        } catch (e: Exception) {
-            appendLog("[CLEAR_ERR] ${e.message}")
-            Toast.makeText(this, "Error al limpiar: ${e.message}", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun dp(value: Int): Int {
-        return (value * resources.displayMetrics.density).toInt()
     }
 
     private fun appendLog(msg: String) {
@@ -538,10 +403,6 @@ class MainActivity : AppCompatActivity() {
             textSize = 11f
             setTextColor(Color.WHITE)
             isAllCaps = false
-            minWidth = 0
-            minimumWidth = 0
-            minHeight = 0
-            minimumHeight = 0
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#B31A1D24"))
                 cornerRadius = 18f
@@ -551,9 +412,9 @@ class MainActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                setMargins(0, dp(2), 0, dp(2))
+                setMargins(0, 6, 0, 6)
             }
-            setPadding(dp(10), dp(4), dp(10), dp(4))
+            setPadding(22, 10, 22, 10)
         }
     }
 
@@ -578,11 +439,7 @@ class MainActivity : AppCompatActivity() {
                     if (inner) el = inner;
                 }
                 if (!el) return;
-                var opts = {
-                    bubbles:true, cancelable:true, composed:true, view:window,
-                    clientX:$x, clientY:$y, button:0, buttons:$buttons,
-                    pointerId:1, pointerType:'mouse', isPrimary:true
-                };
+                var opts = {bubbles:true, cancelable:true, view:window, clientX:$x, clientY:$y, button:0, buttons:$buttons};
                 el.dispatchEvent(new PointerEvent('$pointerType', opts));
                 el.dispatchEvent(new MouseEvent('$type', opts));
             })();
@@ -648,7 +505,6 @@ class MainActivity : AppCompatActivity() {
                         letterbox: "on",
                         polyfills: true,
                         allowScriptAccess: true,
-                        allowFullscreen: true,
                         openUrlMode: "allow"
                     };
 
@@ -672,7 +528,7 @@ class MainActivity : AppCompatActivity() {
                         const pluginsArr = [fakePlugin];
                         pluginsArr['Shockwave Flash'] = fakePlugin;
                         pluginsArr.item = function(i) { return i === 0 ? fakePlugin : null; };
-                        pluginsArr.namedItem = function(n) { return n === 'application/x-shockwave-flash' ? fakePlugin : null; };
+                        pluginsArr.namedItem = function(n) { return n === 'Shockwave Flash' ? fakePlugin : null; };
                         pluginsArr.refresh = function() {};
 
                         const mimesArr = [fakeMime];
@@ -694,127 +550,6 @@ class MainActivity : AppCompatActivity() {
         """.trimIndent()
 
         webView?.evaluateJavascript(spoofJs, null)
-
-        val touchBridgeJs = """
-            (function(){
-                if (window.__touchToMouseBridge) return;
-                window.__touchToMouseBridge = true;
-
-                // Evita NotFoundError si Ruffle llama setPointerCapture con el pointerId sintético
-                if (Element.prototype.setPointerCapture) {
-                    var origSet = Element.prototype.setPointerCapture;
-                    var origRel = Element.prototype.releasePointerCapture;
-                    Element.prototype.setPointerCapture = function(id) {
-                        try { return origSet.call(this, id); }
-                        catch (err) { if (err && err.name !== 'NotFoundError') throw err; }
-                    };
-                    if (origRel) {
-                        Element.prototype.releasePointerCapture = function(id) {
-                            try { return origRel.call(this, id); }
-                            catch (err) { if (err && err.name !== 'NotFoundError') throw err; }
-                        };
-                    }
-                }
-
-                var activeId = null;
-                var activeCanvas = null;
-                var startX = 0, startY = 0;
-                var moved = false;
-
-                function getCanvas(e) {
-                    var path = e.composedPath ? e.composedPath() : [];
-                    var t = path.length ? path[0] : e.target;
-                    return (t && t.tagName === 'CANVAS') ? t : null;
-                }
-
-                function emitMouse(target, type, pointerType, src, buttons) {
-                    var base = {
-                        bubbles: true,
-                        cancelable: true,
-                        composed: true,
-                        view: window,
-                        clientX: src.clientX,
-                        clientY: src.clientY,
-                        screenX: src.screenX || src.clientX,
-                        screenY: src.screenY || src.clientY,
-                        button: 0,
-                        buttons: buttons
-                    };
-                    if (pointerType) {
-                        var pOpts = Object.assign({}, base, {
-                            pointerId: 1,
-                            pointerType: 'mouse',
-                            isPrimary: true
-                        });
-                        target.dispatchEvent(new PointerEvent(pointerType, pOpts));
-                    }
-                    target.dispatchEvent(new MouseEvent(type, base));
-                }
-
-                window.addEventListener('pointerdown', function(e) {
-                    if (!e.isTrusted || e.pointerType !== 'touch') return;
-                    var cv = getCanvas(e);
-                    if (!cv) return;
-                    if (activeId !== null && activeId !== e.pointerId) {
-                        e.preventDefault();
-                        e.stopImmediatePropagation();
-                        return;
-                    }
-                    activeId = e.pointerId;
-                    activeCanvas = cv;
-                    startX = e.clientX;
-                    startY = e.clientY;
-                    moved = false;
-                    e.preventDefault();
-                    e.stopImmediatePropagation();
-                    emitMouse(cv, 'mousemove', 'pointermove', e, 0);
-                    emitMouse(cv, 'mousedown', 'pointerdown', e, 1);
-                }, true);
-
-                window.addEventListener('pointermove', function(e) {
-                    if (!e.isTrusted || e.pointerType !== 'touch') return;
-                    if (activeId === null || e.pointerId !== activeId || !activeCanvas) return;
-                    e.preventDefault();
-                    e.stopImmediatePropagation();
-                    if (Math.hypot(e.clientX - startX, e.clientY - startY) > 12) {
-                        moved = true;
-                    }
-                    emitMouse(activeCanvas, 'mousemove', 'pointermove', e, 1);
-                }, true);
-
-                function finishPointer(e) {
-                    if (!e.isTrusted || e.pointerType !== 'touch') return;
-                    if (activeId === null || e.pointerId !== activeId || !activeCanvas) return;
-                    e.preventDefault();
-                    e.stopImmediatePropagation();
-                    var cv = activeCanvas;
-                    var wasTap = (e.type === 'pointerup' && !moved);
-                    activeId = null;
-                    activeCanvas = null;
-                    moved = false;
-                    emitMouse(cv, 'mouseup', 'pointerup', e, 0);
-                    if (wasTap) {
-                        emitMouse(cv, 'click', null, e, 0);
-                    }
-                }
-
-                window.addEventListener('pointerup', finishPointer, true);
-                window.addEventListener('pointercancel', finishPointer, true);
-
-                ['touchstart', 'touchmove', 'touchend', 'touchcancel'].forEach(function(name) {
-                    window.addEventListener(name, function(e) {
-                        if (!e.isTrusted) return;
-                        var cv = getCanvas(e);
-                        if (!cv) return;
-                        e.preventDefault();
-                        e.stopImmediatePropagation();
-                    }, { capture: true, passive: false });
-                });
-
-                console.warn('Touch->Mouse bridge activo');
-            })();
-        """.trimIndent()
-        webView?.evaluateJavascript(touchBridgeJs, null)
 
         val readyJs = cachedRuffleJs
         if (readyJs != null) {
@@ -851,7 +586,6 @@ class MainActivity : AppCompatActivity() {
                     letterbox: "on",
                     polyfills: true,
                     allowScriptAccess: true,
-                    allowFullscreen: true,
                     openUrlMode: "allow"
                 };
                 $ruffleCode
@@ -892,9 +626,7 @@ class MainActivity : AppCompatActivity() {
                                 player.style.position = 'fixed';
                                 player.style.top = '0';
                                 player.style.left = '0';
-                                player.style.touchAction = 'none';
-                                player.style.pointerEvents = 'auto';
-                                player.style.zIndex = '9999';
+                                player.style.zIndex = '5';
                                 document.body.appendChild(player);
                             }
 
@@ -918,43 +650,17 @@ class MainActivity : AppCompatActivity() {
                 var objs = document.querySelectorAll('object, embed, ruffle-object, ruffle-embed, ruffle-player, iframe');
                 console.warn('SWF/Container count: ' + objs.length);
                 objs.forEach(function(el, i) {
-                    var r = el.getBoundingClientRect();
-                    var cs = window.getComputedStyle(el);
-                    console.warn('[' + i + '] ' + el.tagName + ' ' + Math.round(r.width) + 'x' + Math.round(r.height) +
-                        ' z=' + cs.zIndex + ' pe=' + cs.pointerEvents + ' ta=' + cs.touchAction +
-                        ' hasShadow=' + !!el.shadowRoot + ' fsEnabled=' + el.fullscreenEnabled);
-                    if (el.shadowRoot) {
-                        var cv = el.shadowRoot.querySelector('canvas');
-                        if (cv) {
-                            var ccs = window.getComputedStyle(cv);
-                            console.warn('  canvas ta=' + ccs.touchAction + ' pe=' + ccs.pointerEvents);
-                        }
-                    }
+                    var info = el.tagName + ' src=' + (el.src || el.data || '');
+                    console.warn('[' + i + '] ' + info);
                 });
-                if (!window.__touchProbeInstalled) {
-                    window.__touchProbeInstalled = true;
-                    ['touchstart','pointerdown','pointermove','pointercancel','mousedown'].forEach(function(ev){
-                        window.addEventListener(ev, function(e){
-                            if (ev === 'pointermove' && Math.random() > 0.08) return;
-                            var t = e.composedPath ? e.composedPath()[0] : e.target;
-                            console.warn('[EV] ' + ev + ' tag=' + (t && t.tagName) +
-                                ' pt=' + e.pointerType + ' id=' + e.pointerId +
-                                ' prim=' + e.isPrimary + ' def=' + e.defaultPrevented +
-                                ' xy=' + Math.round(e.clientX || 0) + ',' + Math.round(e.clientY || 0));
-                        }, true);
-                    });
-                    console.warn('Touch probe activo');
-                }
             })();
         """.trimIndent()
         webView?.evaluateJavascript(js, null)
     }
 
-    private fun hideSystemBars(applyDecorFits: Boolean = false) {
+    private fun hideSystemBars() {
         try {
-            if (applyDecorFits) {
-                WindowCompat.setDecorFitsSystemWindows(window, false)
-            }
+            WindowCompat.setDecorFitsSystemWindows(window, false)
             window.decorView.post {
                 try {
                     WindowInsetsControllerCompat(window, window.decorView).apply {
@@ -965,13 +671,6 @@ class MainActivity : AppCompatActivity() {
                 } catch (_: Exception) { }
             }
         } catch (_: Exception) { }
-    }
-
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) {
-            hideSystemBars(applyDecorFits = false)
-        }
     }
 
     override fun onBackPressed() {
