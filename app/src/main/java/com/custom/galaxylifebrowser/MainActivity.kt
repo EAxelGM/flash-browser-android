@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
@@ -16,6 +17,7 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
@@ -34,16 +36,22 @@ import java.net.URL
 class MainActivity : AppCompatActivity() {
 
     private var webView: WebView? = null
+    private lateinit var rootLayout: FrameLayout
     private lateinit var touchPad: View
     private lateinit var cursorView: TextView
     private lateinit var logText: TextView
     private lateinit var logScroll: ScrollView
     private val logs = StringBuilder()
 
+    private var customView: View? = null
+    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+
     @Volatile
     private var cachedRuffleJs: String? = null
     @Volatile
     private var isDownloadingRuffle = false
+    @Volatile
+    private var ruffleVersionToken = 0
 
     private var mouseMode = true
     private var isDragging = false
@@ -66,6 +74,7 @@ class MainActivity : AppCompatActivity() {
             val root = FrameLayout(this).apply {
                 setBackgroundColor(Color.BLACK)
             }
+            rootLayout = root
 
             val wv = WebView(this).apply {
                 layoutParams = FrameLayout.LayoutParams(
@@ -94,6 +103,44 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 webChromeClient = object : WebChromeClient() {
+                    override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                        if (view == null) {
+                            callback?.onCustomViewHidden()
+                            return
+                        }
+                        if (customView != null) {
+                            exitFullscreenIfActive()
+                        }
+                        customView = view
+                        customViewCallback = callback
+                        (view.parent as? ViewGroup)?.removeView(view)
+
+                        // Se inserta justo encima del WebView y debajo del trackpad/cursor/controles
+                        val wvIndex = webView?.let { rootLayout.indexOfChild(it) } ?: -1
+                        val insertIndex = if (wvIndex >= 0) wvIndex + 1 else 0
+                        rootLayout.addView(
+                            view,
+                            insertIndex,
+                            FrameLayout.LayoutParams(
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                FrameLayout.LayoutParams.MATCH_PARENT
+                            )
+                        )
+                        hideSystemBars()
+                        appendLog("[FS] Entrando a pantalla completa")
+                    }
+
+                    override fun onHideCustomView() {
+                        val view = customView
+                        if (view != null) {
+                            rootLayout.removeView(view)
+                        }
+                        customView = null
+                        customViewCallback = null
+                        hideSystemBars()
+                        appendLog("[FS] Saliendo de pantalla completa")
+                    }
+
                     override fun onConsoleMessage(cm: ConsoleMessage?): Boolean {
                         cm?.let {
                             val tag = it.messageLevel().name
@@ -103,7 +150,8 @@ class MainActivity : AppCompatActivity() {
                                 tag == "WARNING" ||
                                 msg.contains("ruffle", true) ||
                                 msg.contains("wasm", true) ||
-                                msg.contains("swf", true)
+                                msg.contains("swf", true) ||
+                                msg.contains("fullscreen", true)
                             ) {
                                 appendLog("[$tag] $msg")
                             }
@@ -247,7 +295,7 @@ class MainActivity : AppCompatActivity() {
             // Cursor visual en pantalla
             cursorView = TextView(this).apply {
                 text = "↖"
-                textSize = 22f
+                textSize = 18f
                 setTextColor(Color.YELLOW)
                 setShadowLayer(4f, 1f, 1f, Color.BLACK)
                 layoutParams = FrameLayout.LayoutParams(
@@ -286,9 +334,9 @@ class MainActivity : AppCompatActivity() {
 
             // Consola de diagnóstico superpuesta (oculta por defecto)
             logText = TextView(this).apply {
-                textSize = 10f
+                textSize = 9.5f
                 setTextColor(Color.GREEN)
-                setPadding(16, 16, 16, 16)
+                setPadding(dp(8), dp(8), dp(8), dp(8))
                 text = "=== DEBUG LOG ===\n"
             }
             logScroll = ScrollView(this).apply {
@@ -296,26 +344,36 @@ class MainActivity : AppCompatActivity() {
                 visibility = View.GONE
                 layoutParams = FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
-                    420,
+                    dp(160),
                     Gravity.TOP
                 ).apply {
-                    setMargins(12, 12, 190, 0)
+                    setMargins(dp(6), dp(6), dp(96), 0)
                 }
                 addView(logText)
             }
             root.addView(logScroll)
 
-            // Panel flotante de controles (derecha)
+            // Panel flotante compacto de controles (derecha)
             val controls = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.END
                 layoutParams = FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT
+                )
+            }
+
+            val controlsScroll = ScrollView(this).apply {
+                isVerticalScrollBarEnabled = false
+                overScrollMode = View.OVER_SCROLL_NEVER
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
                     FrameLayout.LayoutParams.WRAP_CONTENT,
                     Gravity.END or Gravity.CENTER_VERTICAL
                 ).apply {
-                    setMargins(0, 0, 18, 0)
+                    setMargins(0, dp(4), dp(6), dp(4))
                 }
+                addView(controls)
             }
 
             val btnMode = makeHudButton("Modo: Ratón")
@@ -324,6 +382,8 @@ class MainActivity : AppCompatActivity() {
             val btnZoomIn = makeHudButton("Zoom +")
             val btnZoomOut = makeHudButton("Zoom -")
             val btnReload = makeHudButton("Recargar")
+            val btnClearCache = makeHudButton("Limpiar caché")
+            val btnClearAll = makeHudButton("Limpiar todo")
             val btnDebug = makeHudButton("Debug")
 
             btnMode.setOnClickListener {
@@ -354,7 +414,12 @@ class MainActivity : AppCompatActivity() {
 
             btnZoomIn.setOnClickListener { dispatchJsWheel(-120, cursorX, cursorY) }
             btnZoomOut.setOnClickListener { dispatchJsWheel(120, cursorX, cursorY) }
-            btnReload.setOnClickListener { webView?.reload() }
+            btnReload.setOnClickListener {
+                exitFullscreenIfActive()
+                webView?.reload()
+            }
+            btnClearCache.setOnClickListener { clearWebCacheOnly() }
+            btnClearAll.setOnClickListener { clearAllDataAndCookies() }
 
             btnDebug.setOnClickListener {
                 showDebug = !showDebug
@@ -370,8 +435,10 @@ class MainActivity : AppCompatActivity() {
             controls.addView(btnZoomIn)
             controls.addView(btnZoomOut)
             controls.addView(btnReload)
+            controls.addView(btnClearCache)
+            controls.addView(btnClearAll)
             controls.addView(btnDebug)
-            root.addView(controls)
+            root.addView(controlsScroll)
 
             setContentView(root)
             hideSystemBars()
@@ -388,6 +455,67 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun dp(value: Int): Int {
+        return (value * resources.displayMetrics.density).toInt()
+    }
+
+    private fun exitFullscreenIfActive(): Boolean {
+        val view = customView
+        val callback = customViewCallback
+        if (view != null) {
+            customView = null
+            customViewCallback = null
+            rootLayout.removeView(view)
+            try {
+                callback?.onCustomViewHidden()
+            } catch (_: Exception) { }
+            hideSystemBars()
+            appendLog("[FS] Cerrado")
+            return true
+        }
+        return false
+    }
+
+    private fun clearWebCacheOnly() {
+        exitFullscreenIfActive()
+        ruffleVersionToken++
+        cachedRuffleJs = null
+        isDownloadingRuffle = false
+        webView?.clearCache(true)
+        appendLog("[CACHE] Caché y copia de Ruffle limpiados (sesión conservada)")
+        webView?.reload()
+    }
+
+    private fun clearAllDataAndCookies() {
+        exitFullscreenIfActive()
+        ruffleVersionToken++
+        cachedRuffleJs = null
+        isDownloadingRuffle = false
+        val wv = webView
+        wv?.stopLoading()
+        wv?.clearCache(true)
+        wv?.clearHistory()
+        wv?.clearFormData()
+        try {
+            WebStorage.getInstance().deleteAllData()
+        } catch (_: Exception) { }
+        try {
+            val cm = CookieManager.getInstance()
+            cm.removeAllCookies {
+                try {
+                    cm.flush()
+                } catch (_: Exception) { }
+                runOnUiThread {
+                    appendLog("[CACHE] Caché, cookies y datos limpiados")
+                    wv?.loadUrl("https://galaxylifegame.net")
+                }
+            }
+        } catch (e: Exception) {
+            appendLog("[CACHE_ERR] ${e.message}")
+            wv?.loadUrl("https://galaxylifegame.net")
+        }
+    }
+
     private fun appendLog(msg: String) {
         runOnUiThread {
             if (logs.length > 6000) logs.clear()
@@ -400,21 +528,27 @@ class MainActivity : AppCompatActivity() {
     private fun makeHudButton(label: String): Button {
         return Button(this).apply {
             text = label
-            textSize = 11f
+            textSize = 9.5f
             setTextColor(Color.WHITE)
             isAllCaps = false
+            includeFontPadding = false
+            minWidth = 0
+            minimumWidth = 0
+            minHeight = 0
+            minimumHeight = 0
+            gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#B31A1D24"))
-                cornerRadius = 18f
-                setStroke(2, Color.parseColor("#66FFFFFF"))
+                cornerRadius = dp(6).toFloat()
+                setStroke(dp(1).coerceAtLeast(1), Color.parseColor("#66FFFFFF"))
             }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                setMargins(0, 6, 0, 6)
+                setMargins(0, dp(2), 0, dp(2))
             }
-            setPadding(22, 10, 22, 10)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
         }
     }
 
@@ -505,6 +639,7 @@ class MainActivity : AppCompatActivity() {
                         letterbox: "on",
                         polyfills: true,
                         allowScriptAccess: true,
+                        allowFullscreen: true,
                         openUrlMode: "allow"
                     };
 
@@ -528,7 +663,7 @@ class MainActivity : AppCompatActivity() {
                         const pluginsArr = [fakePlugin];
                         pluginsArr['Shockwave Flash'] = fakePlugin;
                         pluginsArr.item = function(i) { return i === 0 ? fakePlugin : null; };
-                        pluginsArr.namedItem = function(n) { return n === 'Shockwave Flash' ? fakePlugin : null; };
+                        pluginsArr.namedItem = function(n) { return n === 'application/x-shockwave-flash' ? fakePlugin : null; };
                         pluginsArr.refresh = function() {};
 
                         const mimesArr = [fakeMime];
@@ -559,15 +694,20 @@ class MainActivity : AppCompatActivity() {
 
         if (isDownloadingRuffle) return
         isDownloadingRuffle = true
+        val token = ruffleVersionToken
 
         Thread {
             try {
                 val ruffleCode = URL("https://cdn.jsdelivr.net/npm/@ruffle-rs/ruffle/ruffle.js").readText()
-                cachedRuffleJs = ruffleCode
-                isDownloadingRuffle = false
-                runOnUiThread { evalRufflePayload(ruffleCode) }
+                if (token == ruffleVersionToken) {
+                    cachedRuffleJs = ruffleCode
+                    isDownloadingRuffle = false
+                    runOnUiThread { evalRufflePayload(ruffleCode) }
+                }
             } catch (e: Exception) {
-                isDownloadingRuffle = false
+                if (token == ruffleVersionToken) {
+                    isDownloadingRuffle = false
+                }
                 appendLog("[RUFFLE_DL_ERR] ${e.message}")
             }
         }.start()
@@ -586,8 +726,14 @@ class MainActivity : AppCompatActivity() {
                     letterbox: "on",
                     polyfills: true,
                     allowScriptAccess: true,
+                    allowFullscreen: true,
                     openUrlMode: "allow"
                 };
+                try {
+                    document.querySelectorAll('object, embed').forEach(function(el) {
+                        el.setAttribute('allowfullscreen', 'true');
+                    });
+                } catch(_) {}
                 $ruffleCode
                 console.warn('Ruffle inyectado directo OK (publicPath self)');
 
@@ -599,7 +745,7 @@ class MainActivity : AppCompatActivity() {
 
                         if (!already && (obj || onGamePage) && window.RufflePlayer && window.RufflePlayer.newest) {
                             var swfUrl = 'https://cdn.galaxylifegame.net/Star.swf';
-                            var loadOpts = { url: swfUrl };
+                            var loadOpts = { url: swfUrl, allowFullscreen: true };
 
                             if (obj) {
                                 var attrUrl = obj.getAttribute('data') || obj.getAttribute('src');
@@ -648,9 +794,9 @@ class MainActivity : AppCompatActivity() {
         val js = """
             (function(){
                 var objs = document.querySelectorAll('object, embed, ruffle-object, ruffle-embed, ruffle-player, iframe');
-                console.warn('SWF/Container count: ' + objs.length);
+                console.warn('SWF/Container count: ' + objs.length + ' fsEnabled=' + document.fullscreenEnabled);
                 objs.forEach(function(el, i) {
-                    var info = el.tagName + ' src=' + (el.src || el.data || '');
+                    var info = el.tagName + ' src=' + (el.src || el.data || '') + ' allowFS=' + el.getAttribute('allowfullscreen');
                     console.warn('[' + i + '] ' + info);
                 });
             })();
@@ -674,6 +820,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onBackPressed() {
+        if (exitFullscreenIfActive()) return
         val wv = webView
         if (wv != null && wv.canGoBack()) {
             wv.goBack()
