@@ -9,14 +9,18 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
@@ -28,8 +32,13 @@ class MainActivity : AppCompatActivity() {
     private var webView: WebView? = null
     private lateinit var touchPad: View
     private lateinit var cursorView: TextView
+    private lateinit var logText: TextView
+    private lateinit var logScroll: ScrollView
+    private val logs = StringBuilder()
+
     private var mouseMode = true
     private var isDragging = false
+    private var showDebug = false
     private var cursorX = 500f
     private var cursorY = 300f
     private var lastTouchX = 0f
@@ -55,6 +64,13 @@ class MainActivity : AppCompatActivity() {
                     javaScriptEnabled = true
                     domStorageEnabled = true
                     databaseEnabled = true
+                    allowFileAccess = true
+                    allowContentAccess = true
+                    @Suppress("DEPRECATION")
+                    allowFileAccessFromFileURLs = true
+                    @Suppress("DEPRECATION")
+                    allowUniversalAccessFromFileURLs = true
+                    cacheMode = WebSettings.LOAD_DEFAULT
                     mediaPlaybackRequiresUserGesture = false
                     useWideViewPort = true
                     loadWithOverviewMode = true
@@ -65,16 +81,42 @@ class MainActivity : AppCompatActivity() {
                     userAgentString =
                         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
                 }
-                webChromeClient = WebChromeClient()
+
+                webChromeClient = object : WebChromeClient() {
+                    override fun onConsoleMessage(cm: ConsoleMessage?): Boolean {
+                        cm?.let {
+                            val tag = it.messageLevel().name
+                            if (tag == "ERROR" || tag == "WARNING" || it.message().contains("ruffle", true) || it.message().contains("swf", true)) {
+                                appendLog("[$tag] ${it.message()}")
+                            }
+                        }
+                        return super.onConsoleMessage(cm)
+                    }
+                }
+
                 webViewClient = object : WebViewClient() {
                     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                         super.onPageStarted(view, url, favicon)
+                        appendLog("[NAV] Start: $url")
                         injectFlashSpoofAndRuffle()
                     }
 
                     override fun onPageFinished(view: WebView?, url: String?) {
                         super.onPageFinished(view, url)
+                        appendLog("[NAV] Done: $url")
                         injectFlashSpoofAndRuffle()
+                        forceRuffleScan()
+                    }
+
+                    override fun onReceivedError(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                        error: WebResourceError?
+                    ) {
+                        super.onReceivedError(view, request, error)
+                        if (request?.url != null) {
+                            appendLog("[NET_ERR] ${request.url} -> ${error?.description}")
+                        }
                     }
                 }
             }
@@ -85,9 +127,7 @@ class MainActivity : AppCompatActivity() {
                     setAcceptCookie(true)
                     setAcceptThirdPartyCookies(wv, true)
                 }
-            } catch (_: Exception) {
-                // Evita crash si el WebView del sistema no permite cookies de terceros en ese instante
-            }
+            } catch (_: Exception) { }
 
             root.addView(wv)
 
@@ -141,6 +181,27 @@ class MainActivity : AppCompatActivity() {
                 true
             }
 
+            // Consola de diagnóstico superpuesta (oculta por defecto)
+            logText = TextView(this).apply {
+                textSize = 10f
+                setTextColor(Color.GREEN)
+                setPadding(16, 16, 16, 16)
+                text = "=== DEBUG LOG ===\n"
+            }
+            logScroll = ScrollView(this).apply {
+                setBackgroundColor(Color.parseColor("#CC000000"))
+                visibility = View.GONE
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    420,
+                    Gravity.TOP
+                ).apply {
+                    setMargins(12, 12, 190, 0)
+                }
+                addView(logText)
+            }
+            root.addView(logScroll)
+
             // Panel flotante de controles (derecha)
             val controls = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -160,6 +221,7 @@ class MainActivity : AppCompatActivity() {
             val btnZoomIn = makeHudButton("Zoom +")
             val btnZoomOut = makeHudButton("Zoom -")
             val btnReload = makeHudButton("Recargar")
+            val btnDebug = makeHudButton("Debug")
 
             btnMode.setOnClickListener {
                 mouseMode = !mouseMode
@@ -174,9 +236,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            btnClick.setOnClickListener {
-                dispatchJsClick(cursorX, cursorY)
-            }
+            btnClick.setOnClickListener { dispatchJsClick(cursorX, cursorY) }
 
             btnDrag.setOnClickListener {
                 isDragging = !isDragging
@@ -193,12 +253,21 @@ class MainActivity : AppCompatActivity() {
             btnZoomOut.setOnClickListener { dispatchJsWheel(120, cursorX, cursorY) }
             btnReload.setOnClickListener { webView?.reload() }
 
+            btnDebug.setOnClickListener {
+                showDebug = !showDebug
+                logScroll.visibility = if (showDebug) View.VISIBLE else View.GONE
+                if (showDebug) {
+                    forceRuffleScan()
+                }
+            }
+
             controls.addView(btnMode)
             controls.addView(btnClick)
             controls.addView(btnDrag)
             controls.addView(btnZoomIn)
             controls.addView(btnZoomOut)
             controls.addView(btnReload)
+            controls.addView(btnDebug)
             root.addView(controls)
 
             setContentView(root)
@@ -213,6 +282,15 @@ class MainActivity : AppCompatActivity() {
                 text = "Error al iniciar la app:\n\n${e::class.java.simpleName}: ${e.message}"
             }
             setContentView(errorText)
+        }
+    }
+
+    private fun appendLog(msg: String) {
+        runOnUiThread {
+            if (logs.length > 6000) logs.clear()
+            logs.append(msg).append("\n")
+            logText.text = logs.toString()
+            logScroll.post { logScroll.fullScroll(View.FOCUS_DOWN) }
         }
     }
 
@@ -233,7 +311,7 @@ class MainActivity : AppCompatActivity() {
             ).apply {
                 setMargins(0, 6, 0, 6)
             }
-            setPadding(22, 12, 22, 12)
+            setPadding(22, 10, 22, 10)
         }
     }
 
@@ -314,7 +392,6 @@ class MainActivity : AppCompatActivity() {
     private fun injectFlashSpoofAndRuffle() {
         val js = """
             (function(){
-                // 1. Simular que el navegador tiene Adobe Flash instalado
                 try {
                     if (!navigator.mimeTypes || !navigator.mimeTypes['application/x-shockwave-flash']) {
                         const fakePlugin = {
@@ -347,9 +424,8 @@ class MainActivity : AppCompatActivity() {
                             configurable: true
                         });
                     }
-                } catch(e) {}
+                } catch(e) { console.error('Spoof error: ' + e); }
 
-                // 2. Cargar Ruffle desde jsDelivr
                 if (!window.__ruffleInjected) {
                     window.__ruffleInjected = true;
                     window.RufflePlayer = window.RufflePlayer || {};
@@ -358,13 +434,35 @@ class MainActivity : AppCompatActivity() {
                         unmuteOverlay: "hidden",
                         quality: "medium",
                         letterbox: "on",
-                        polyfills: true
+                        polyfills: true,
+                        allowScriptAccess: true,
+                        openUrlMode: "allow"
                     };
                     var s = document.createElement('script');
                     s.src = 'https://cdn.jsdelivr.net/npm/@ruffle-rs/ruffle';
                     s.crossOrigin = 'anonymous';
+                    s.onload = function() {
+                        console.warn('Ruffle script loaded OK');
+                    };
+                    s.onerror = function() {
+                        console.error('Ruffle script FAILED to load');
+                    };
                     (document.head || document.documentElement).appendChild(s);
                 }
+            })();
+        """.trimIndent()
+        webView?.evaluateJavascript(js, null)
+    }
+
+    private fun forceRuffleScan() {
+        val js = """
+            (function(){
+                var objs = document.querySelectorAll('object, embed, ruffle-object, ruffle-embed, iframe');
+                console.warn('SWF/Container count: ' + objs.length);
+                objs.forEach(function(el, i) {
+                    var info = el.tagName + ' src=' + (el.src || el.data || '');
+                    console.warn('[' + i + '] ' + info);
+                });
             })();
         """.trimIndent()
         webView?.evaluateJavascript(js, null)
