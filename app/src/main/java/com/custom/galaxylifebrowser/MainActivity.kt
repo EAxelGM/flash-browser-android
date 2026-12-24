@@ -24,7 +24,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var webView: WebView
+    private var webView: WebView? = null
     private lateinit var touchPad: View
     private lateinit var cursorView: TextView
     private var mouseMode = true
@@ -37,156 +37,177 @@ class MainActivity : AppCompatActivity() {
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        hideSystemBars()
 
-        val root = FrameLayout(this).apply {
-            setBackgroundColor(Color.BLACK)
-        }
+        try {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        webView = WebView(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            settings.apply {
-                javaScriptEnabled = true
-                domStorageEnabled = true
-                databaseEnabled = true
-                mediaPlaybackRequiresUserGesture = false
-                useWideViewPort = true
-                loadWithOverviewMode = true
-                setSupportZoom(true)
-                builtInZoomControls = true
-                displayZoomControls = false
-                mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                userAgentString =
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+            val root = FrameLayout(this).apply {
+                setBackgroundColor(Color.BLACK)
             }
-            CookieManager.getInstance().apply {
-                setAcceptCookie(true)
-                setAcceptThirdPartyCookies(webView, true)
-            }
-            webChromeClient = WebChromeClient()
-            webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView?, url: String?) {
-                    super.onPageFinished(view, url)
-                    injectRuffleAndMouseBridge()
+
+            val wv = WebView(this).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+                settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    databaseEnabled = true
+                    mediaPlaybackRequiresUserGesture = false
+                    useWideViewPort = true
+                    loadWithOverviewMode = true
+                    setSupportZoom(true)
+                    builtInZoomControls = true
+                    displayZoomControls = false
+                    mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                    userAgentString =
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+                }
+                webChromeClient = WebChromeClient()
+                webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        super.onPageFinished(view, url)
+                        injectRuffleAndMouseBridge()
+                    }
                 }
             }
-        }
-        root.addView(webView)
+            webView = wv
 
-        // Capa transparente para trackpad virtual tipo Puffin
-        touchPad = View(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            setBackgroundColor(Color.TRANSPARENT)
-        }
-        root.addView(touchPad)
-
-        // Cursor visual en pantalla
-        cursorView = TextView(this).apply {
-            text = "↖"
-            textSize = 22f
-            setTextColor(Color.YELLOW)
-            setShadowLayer(4f, 1f, 1f, Color.BLACK)
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT
-            )
-            x = cursorX
-            y = cursorY
-        }
-        root.addView(cursorView)
-
-        touchPad.setOnTouchListener { _, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    lastTouchX = event.x
-                    lastTouchY = event.y
+            try {
+                CookieManager.getInstance().apply {
+                    setAcceptCookie(true)
+                    setAcceptThirdPartyCookies(wv, true)
                 }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = (event.x - lastTouchX) * 1.35f
-                    val dy = (event.y - lastTouchY) * 1.35f
-                    lastTouchX = event.x
-                    lastTouchY = event.y
+            } catch (_: Exception) {
+                // Evita crash si el WebView del sistema no permite cookies de terceros en ese instante
+            }
 
-                    cursorX = (cursorX + dx).coerceIn(0f, (root.width - 20).coerceAtLeast(1).toFloat())
-                    cursorY = (cursorY + dy).coerceIn(0f, (root.height - 20).coerceAtLeast(1).toFloat())
-                    cursorView.x = cursorX
-                    cursorView.y = cursorY
+            root.addView(wv)
 
-                    dispatchJsMouse("mousemove", cursorX, cursorY)
+            // Capa transparente para trackpad virtual tipo Puffin
+            touchPad = View(this).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+                setBackgroundColor(Color.TRANSPARENT)
+            }
+            root.addView(touchPad)
+
+            // Cursor visual en pantalla
+            cursorView = TextView(this).apply {
+                text = "↖"
+                textSize = 22f
+                setTextColor(Color.YELLOW)
+                setShadowLayer(4f, 1f, 1f, Color.BLACK)
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT
+                )
+                x = cursorX
+                y = cursorY
+            }
+            root.addView(cursorView)
+
+            touchPad.setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        lastTouchX = event.x
+                        lastTouchY = event.y
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = (event.x - lastTouchX) * 1.35f
+                        val dy = (event.y - lastTouchY) * 1.35f
+                        lastTouchX = event.x
+                        lastTouchY = event.y
+
+                        val maxX = (root.width - 20).coerceAtLeast(1).toFloat()
+                        val maxY = (root.height - 20).coerceAtLeast(1).toFloat()
+                        cursorX = (cursorX + dx).coerceIn(0f, maxX)
+                        cursorY = (cursorY + dy).coerceIn(0f, maxY)
+                        cursorView.x = cursorX
+                        cursorView.y = cursorY
+
+                        dispatchJsMouse("mousemove", cursorX, cursorY)
+                    }
+                }
+                true
+            }
+
+            // Panel flotante de controles (derecha)
+            val controls = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.END
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.END or Gravity.CENTER_VERTICAL
+                ).apply {
+                    setMargins(0, 0, 18, 0)
                 }
             }
-            true
-        }
 
-        // Panel flotante de controles (derecha)
-        val controls = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.END
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.END or Gravity.CENTER_VERTICAL
-            ).apply {
-                setMargins(0, 0, 18, 0)
+            val btnMode = makeHudButton("Modo: Ratón")
+            val btnClick = makeHudButton("CLIC")
+            val btnDrag = makeHudButton("Arrastrar: OFF")
+            val btnZoomIn = makeHudButton("Zoom +")
+            val btnZoomOut = makeHudButton("Zoom -")
+            val btnReload = makeHudButton("Recargar")
+
+            btnMode.setOnClickListener {
+                mouseMode = !mouseMode
+                if (mouseMode) {
+                    touchPad.visibility = View.VISIBLE
+                    cursorView.visibility = View.VISIBLE
+                    btnMode.text = "Modo: Ratón"
+                } else {
+                    touchPad.visibility = View.GONE
+                    cursorView.visibility = View.GONE
+                    btnMode.text = "Modo: Táctil"
+                }
             }
-        }
 
-        val btnMode = makeHudButton("Modo: Ratón")
-        val btnClick = makeHudButton("CLIC")
-        val btnDrag = makeHudButton("Arrastrar: OFF")
-        val btnZoomIn = makeHudButton("Zoom +")
-        val btnZoomOut = makeHudButton("Zoom -")
-        val btnReload = makeHudButton("Recargar")
-
-        btnMode.setOnClickListener {
-            mouseMode = !mouseMode
-            if (mouseMode) {
-                touchPad.visibility = View.VISIBLE
-                cursorView.visibility = View.VISIBLE
-                btnMode.text = "Modo: Ratón"
-            } else {
-                touchPad.visibility = View.GONE
-                cursorView.visibility = View.GONE
-                btnMode.text = "Modo: Táctil"
+            btnClick.setOnClickListener {
+                dispatchJsClick(cursorX, cursorY)
             }
-        }
 
-        btnClick.setOnClickListener {
-            dispatchJsClick(cursorX, cursorY)
-        }
-
-        btnDrag.setOnClickListener {
-            isDragging = !isDragging
-            if (isDragging) {
-                dispatchJsMouse("mousedown", cursorX, cursorY)
-                btnDrag.text = "Arrastrar: ON"
-            } else {
-                dispatchJsMouse("mouseup", cursorX, cursorY)
-                btnDrag.text = "Arrastrar: OFF"
+            btnDrag.setOnClickListener {
+                isDragging = !isDragging
+                if (isDragging) {
+                    dispatchJsMouse("mousedown", cursorX, cursorY)
+                    btnDrag.text = "Arrastrar: ON"
+                } else {
+                    dispatchJsMouse("mouseup", cursorX, cursorY)
+                    btnDrag.text = "Arrastrar: OFF"
+                }
             }
+
+            btnZoomIn.setOnClickListener { dispatchJsWheel(-120, cursorX, cursorY) }
+            btnZoomOut.setOnClickListener { dispatchJsWheel(120, cursorX, cursorY) }
+            btnReload.setOnClickListener { webView?.reload() }
+
+            controls.addView(btnMode)
+            controls.addView(btnClick)
+            controls.addView(btnDrag)
+            controls.addView(btnZoomIn)
+            controls.addView(btnZoomOut)
+            controls.addView(btnReload)
+            root.addView(controls)
+
+            setContentView(root)
+            hideSystemBars()
+            wv.loadUrl("https://galaxylifegame.net")
+
+        } catch (e: Throwable) {
+            val errorText = TextView(this).apply {
+                setBackgroundColor(Color.BLACK)
+                setTextColor(Color.RED)
+                setPadding(32, 32, 32, 32)
+                text = "Error al iniciar la app:\n\n${e::class.java.simpleName}: ${e.message}"
+            }
+            setContentView(errorText)
         }
-
-        btnZoomIn.setOnClickListener { dispatchJsWheel(-120, cursorX, cursorY) }
-        btnZoomOut.setOnClickListener { dispatchJsWheel(120, cursorX, cursorY) }
-        btnReload.setOnClickListener { webView.reload() }
-
-        controls.addView(btnMode)
-        controls.addView(btnClick)
-        controls.addView(btnDrag)
-        controls.addView(btnZoomIn)
-        controls.addView(btnZoomOut)
-        controls.addView(btnReload)
-        root.addView(controls)
-
-        setContentView(root)
-        webView.loadUrl("https://galaxylifegame.net")
     }
 
     private fun makeHudButton(label: String): Button {
@@ -218,6 +239,11 @@ class MainActivity : AppCompatActivity() {
     private fun dispatchJsMouse(type: String, rawX: Float, rawY: Float) {
         val (x, y) = toCssCoords(rawX, rawY)
         val buttons = if (isDragging || type == "mousedown") 1 else 0
+        val pointerType = when (type) {
+            "mousemove" -> "pointermove"
+            "mousedown" -> "pointerdown"
+            else -> "pointerup"
+        }
         val js = """
             (function(){
                 var el = document.elementFromPoint($x, $y) || document.body;
@@ -227,11 +253,11 @@ class MainActivity : AppCompatActivity() {
                 }
                 if (!el) return;
                 var opts = {bubbles:true, cancelable:true, view:window, clientX:$x, clientY:$y, button:0, buttons:$buttons};
-                el.dispatchEvent(new PointerEvent('$type' === 'mousemove' ? 'pointermove' : ('$type' === 'mousedown' ? 'pointerdown' : 'pointerup'), opts));
+                el.dispatchEvent(new PointerEvent('$pointerType', opts));
                 el.dispatchEvent(new MouseEvent('$type', opts));
             })();
         """.trimIndent()
-        webView.evaluateJavascript(js, null)
+        webView?.evaluateJavascript(js, null)
     }
 
     private fun dispatchJsClick(rawX: Float, rawY: Float) {
@@ -257,7 +283,7 @@ class MainActivity : AppCompatActivity() {
                 }, 45);
             })();
         """.trimIndent()
-        webView.evaluateJavascript(js, null)
+        webView?.evaluateJavascript(js, null)
     }
 
     private fun dispatchJsWheel(deltaY: Int, rawX: Float, rawY: Float) {
@@ -276,7 +302,7 @@ class MainActivity : AppCompatActivity() {
                 }));
             })();
         """.trimIndent()
-        webView.evaluateJavascript(js, null)
+        webView?.evaluateJavascript(js, null)
     }
 
     private fun injectRuffleAndMouseBridge() {
@@ -297,18 +323,30 @@ class MainActivity : AppCompatActivity() {
                 }
             })();
         """.trimIndent()
-        webView.evaluateJavascript(js, null)
+        webView?.evaluateJavascript(js, null)
     }
 
     private fun hideSystemBars() {
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        WindowInsetsControllerCompat(window, window.decorView).apply {
-            hide(WindowInsetsCompat.Type.systemBars())
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        }
+        try {
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            window.decorView.post {
+                try {
+                    WindowInsetsControllerCompat(window, window.decorView).apply {
+                        hide(WindowInsetsCompat.Type.systemBars())
+                        systemBarsBehavior =
+                            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    }
+                } catch (_: Exception) { }
+            }
+        } catch (_: Exception) { }
     }
 
     override fun onBackPressed() {
-        if (webView.canGoBack()) webView.goBack() else super.onBackPressed()
+        val wv = webView
+        if (wv != null && wv.canGoBack()) {
+            wv.goBack()
+        } else {
+            super.onBackPressed()
+        }
     }
 }

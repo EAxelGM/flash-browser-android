@@ -6,7 +6,9 @@
 
     <application
         android:allowBackup="true"
-        android:label="Galaxy Flash Browser"
+        android:icon="@drawable/ic_launcher"
+        android:roundIcon="@drawable/ic_launcher"
+        android:label="Galaxy Life"
         android:supportsRtl="true"
         android:theme="@style/Theme.AppCompat.NoActionBar"
         android:usesCleartextTraffic="true"
@@ -14,6 +16,7 @@
 
         <activity
             android:name=".MainActivity"
+            android:label="Galaxy Life"
             android:exported="true"
             android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|screenSize|keyboardHidden">
