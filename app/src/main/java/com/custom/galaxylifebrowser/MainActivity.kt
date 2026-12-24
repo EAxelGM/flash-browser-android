@@ -695,6 +695,127 @@ class MainActivity : AppCompatActivity() {
 
         webView?.evaluateJavascript(spoofJs, null)
 
+        val touchBridgeJs = """
+            (function(){
+                if (window.__touchToMouseBridge) return;
+                window.__touchToMouseBridge = true;
+
+                // Evita NotFoundError si Ruffle llama setPointerCapture con el pointerId sintético
+                if (Element.prototype.setPointerCapture) {
+                    var origSet = Element.prototype.setPointerCapture;
+                    var origRel = Element.prototype.releasePointerCapture;
+                    Element.prototype.setPointerCapture = function(id) {
+                        try { return origSet.call(this, id); }
+                        catch (err) { if (err && err.name !== 'NotFoundError') throw err; }
+                    };
+                    if (origRel) {
+                        Element.prototype.releasePointerCapture = function(id) {
+                            try { return origRel.call(this, id); }
+                            catch (err) { if (err && err.name !== 'NotFoundError') throw err; }
+                        };
+                    }
+                }
+
+                var activeId = null;
+                var activeCanvas = null;
+                var startX = 0, startY = 0;
+                var moved = false;
+
+                function getCanvas(e) {
+                    var path = e.composedPath ? e.composedPath() : [];
+                    var t = path.length ? path[0] : e.target;
+                    return (t && t.tagName === 'CANVAS') ? t : null;
+                }
+
+                function emitMouse(target, type, pointerType, src, buttons) {
+                    var base = {
+                        bubbles: true,
+                        cancelable: true,
+                        composed: true,
+                        view: window,
+                        clientX: src.clientX,
+                        clientY: src.clientY,
+                        screenX: src.screenX || src.clientX,
+                        screenY: src.screenY || src.clientY,
+                        button: 0,
+                        buttons: buttons
+                    };
+                    if (pointerType) {
+                        var pOpts = Object.assign({}, base, {
+                            pointerId: 1,
+                            pointerType: 'mouse',
+                            isPrimary: true
+                        });
+                        target.dispatchEvent(new PointerEvent(pointerType, pOpts));
+                    }
+                    target.dispatchEvent(new MouseEvent(type, base));
+                }
+
+                window.addEventListener('pointerdown', function(e) {
+                    if (!e.isTrusted || e.pointerType !== 'touch') return;
+                    var cv = getCanvas(e);
+                    if (!cv) return;
+                    if (activeId !== null && activeId !== e.pointerId) {
+                        e.preventDefault();
+                        e.stopImmediatePropagation();
+                        return;
+                    }
+                    activeId = e.pointerId;
+                    activeCanvas = cv;
+                    startX = e.clientX;
+                    startY = e.clientY;
+                    moved = false;
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                    emitMouse(cv, 'mousemove', 'pointermove', e, 0);
+                    emitMouse(cv, 'mousedown', 'pointerdown', e, 1);
+                }, true);
+
+                window.addEventListener('pointermove', function(e) {
+                    if (!e.isTrusted || e.pointerType !== 'touch') return;
+                    if (activeId === null || e.pointerId !== activeId || !activeCanvas) return;
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                    if (Math.hypot(e.clientX - startX, e.clientY - startY) > 12) {
+                        moved = true;
+                    }
+                    emitMouse(activeCanvas, 'mousemove', 'pointermove', e, 1);
+                }, true);
+
+                function finishPointer(e) {
+                    if (!e.isTrusted || e.pointerType !== 'touch') return;
+                    if (activeId === null || e.pointerId !== activeId || !activeCanvas) return;
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                    var cv = activeCanvas;
+                    var wasTap = (e.type === 'pointerup' && !moved);
+                    activeId = null;
+                    activeCanvas = null;
+                    moved = false;
+                    emitMouse(cv, 'mouseup', 'pointerup', e, 0);
+                    if (wasTap) {
+                        emitMouse(cv, 'click', null, e, 0);
+                    }
+                }
+
+                window.addEventListener('pointerup', finishPointer, true);
+                window.addEventListener('pointercancel', finishPointer, true);
+
+                ['touchstart', 'touchmove', 'touchend', 'touchcancel'].forEach(function(name) {
+                    window.addEventListener(name, function(e) {
+                        if (!e.isTrusted) return;
+                        var cv = getCanvas(e);
+                        if (!cv) return;
+                        e.preventDefault();
+                        e.stopImmediatePropagation();
+                    }, { capture: true, passive: false });
+                });
+
+                console.warn('Touch->Mouse bridge activo');
+            })();
+        """.trimIndent()
+        webView?.evaluateJavascript(touchBridgeJs, null)
+
         val readyJs = cachedRuffleJs
         if (readyJs != null) {
             evalRufflePayload(readyJs)
