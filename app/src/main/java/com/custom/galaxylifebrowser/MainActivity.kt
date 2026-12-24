@@ -1,6 +1,7 @@
 package com.custom.galaxylifebrowser
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -66,9 +67,14 @@ class MainActivity : AppCompatActivity() {
                 }
                 webChromeClient = WebChromeClient()
                 webViewClient = object : WebViewClient() {
+                    override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                        super.onPageStarted(view, url, favicon)
+                        injectFlashSpoofAndRuffle()
+                    }
+
                     override fun onPageFinished(view: WebView?, url: String?) {
                         super.onPageFinished(view, url)
-                        injectRuffleAndMouseBridge()
+                        injectFlashSpoofAndRuffle()
                     }
                 }
             }
@@ -305,9 +311,45 @@ class MainActivity : AppCompatActivity() {
         webView?.evaluateJavascript(js, null)
     }
 
-    private fun injectRuffleAndMouseBridge() {
+    private fun injectFlashSpoofAndRuffle() {
         val js = """
             (function(){
+                // 1. Simular que el navegador tiene Adobe Flash instalado
+                try {
+                    if (!navigator.mimeTypes || !navigator.mimeTypes['application/x-shockwave-flash']) {
+                        const fakePlugin = {
+                            name: 'Shockwave Flash',
+                            filename: 'pepflashplayer.dll',
+                            description: 'Shockwave Flash 32.0 r0',
+                            length: 1,
+                            0: { type: 'application/x-shockwave-flash', suffixes: 'swf', description: 'Shockwave Flash' }
+                        };
+                        const fakeMime = {
+                            type: 'application/x-shockwave-flash',
+                            suffixes: 'swf',
+                            description: 'Shockwave Flash',
+                            enabledPlugin: fakePlugin
+                        };
+                        Object.defineProperty(navigator, 'plugins', {
+                            get: () => {
+                                const arr = [fakePlugin];
+                                arr['Shockwave Flash'] = fakePlugin;
+                                return arr;
+                            },
+                            configurable: true
+                        });
+                        Object.defineProperty(navigator, 'mimeTypes', {
+                            get: () => {
+                                const arr = [fakeMime];
+                                arr['application/x-shockwave-flash'] = fakeMime;
+                                return arr;
+                            },
+                            configurable: true
+                        });
+                    }
+                } catch(e) {}
+
+                // 2. Cargar Ruffle desde jsDelivr
                 if (!window.__ruffleInjected) {
                     window.__ruffleInjected = true;
                     window.RufflePlayer = window.RufflePlayer || {};
@@ -315,11 +357,13 @@ class MainActivity : AppCompatActivity() {
                         autoplay: "on",
                         unmuteOverlay: "hidden",
                         quality: "medium",
-                        letterbox: "on"
+                        letterbox: "on",
+                        polyfills: true
                     };
                     var s = document.createElement('script');
-                    s.src = 'https://unpkg.com/@ruffle-rs/ruffle';
-                    document.head.appendChild(s);
+                    s.src = 'https://cdn.jsdelivr.net/npm/@ruffle-rs/ruffle';
+                    s.crossOrigin = 'anonymous';
+                    (document.head || document.documentElement).appendChild(s);
                 }
             })();
         """.trimIndent()
