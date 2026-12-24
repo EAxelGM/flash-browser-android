@@ -1,14 +1,17 @@
 package com.custom.galaxylifebrowser
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
@@ -25,6 +28,8 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -32,19 +37,19 @@ import androidx.core.view.WindowInsetsControllerCompat
 import java.io.ByteArrayInputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Locale
+import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
 
     private var webView: WebView? = null
-    private lateinit var rootLayout: FrameLayout
     private lateinit var touchPad: View
-    private lateinit var cursorView: TextView
+    private lateinit var cursorView: CursorPointerView
     private lateinit var logText: TextView
     private lateinit var logScroll: ScrollView
+    private lateinit var btnDragRef: Button
+    private lateinit var btnPageZoomReset: Button
     private val logs = StringBuilder()
-
-    private var customView: View? = null
-    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
 
     @Volatile
     private var cachedRuffleJs: String? = null
@@ -56,13 +61,60 @@ class MainActivity : AppCompatActivity() {
     private var mouseMode = true
     private var isDragging = false
     private var showDebug = false
+    private var pageZoom = 1.0f
     private var cursorX = 500f
     private var cursorY = 300f
     private var lastTouchX = 0f
     private var lastTouchY = 0f
+    private var cursorTipOffset = 0f
 
     private val desktopUserAgent =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+
+    private inner class CursorPointerView(context: Context) : View(context) {
+        private val d = resources.displayMetrics.density
+        private val tipOffset = 2f * d
+        private val arrowW = (18f * d).roundToInt()
+        private val arrowH = (22f * d).roundToInt()
+        private val path = Path()
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.YELLOW
+            style = Paint.Style.FILL
+        }
+        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            style = Paint.Style.STROKE
+            strokeWidth = 1.6f * d
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        init {
+            cursorTipOffset = tipOffset
+            // La punta exacta de la flecha está en (tipOffset, tipOffset)
+            // para que al posicionar (x - tipOffset, y - tipOffset) el clic coincida al píxel
+            path.moveTo(tipOffset, tipOffset)
+            path.lineTo(tipOffset, tipOffset + 15f * d)
+            path.lineTo(tipOffset + 4.2f * d, tipOffset + 11.4f * d)
+            path.lineTo(tipOffset + 7.2f * d, tipOffset + 17.6f * d)
+            path.lineTo(tipOffset + 9.6f * d, tipOffset + 16.4f * d)
+            path.lineTo(tipOffset + 6.6f * d, tipOffset + 10.2f * d)
+            path.lineTo(tipOffset + 11.5f * d, tipOffset + 10.2f * d)
+            path.close()
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            setMeasuredDimension(arrowW, arrowH)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            canvas.drawPath(path, fillPaint)
+            canvas.drawPath(path, strokePaint)
+        }
+    }
 
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -74,7 +126,6 @@ class MainActivity : AppCompatActivity() {
             val root = FrameLayout(this).apply {
                 setBackgroundColor(Color.BLACK)
             }
-            rootLayout = root
 
             val wv = WebView(this).apply {
                 layoutParams = FrameLayout.LayoutParams(
@@ -103,44 +154,6 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 webChromeClient = object : WebChromeClient() {
-                    override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                        if (view == null) {
-                            callback?.onCustomViewHidden()
-                            return
-                        }
-                        if (customView != null) {
-                            exitFullscreenIfActive()
-                        }
-                        customView = view
-                        customViewCallback = callback
-                        (view.parent as? ViewGroup)?.removeView(view)
-
-                        // Se inserta justo encima del WebView y debajo del trackpad/cursor/controles
-                        val wvIndex = webView?.let { rootLayout.indexOfChild(it) } ?: -1
-                        val insertIndex = if (wvIndex >= 0) wvIndex + 1 else 0
-                        rootLayout.addView(
-                            view,
-                            insertIndex,
-                            FrameLayout.LayoutParams(
-                                FrameLayout.LayoutParams.MATCH_PARENT,
-                                FrameLayout.LayoutParams.MATCH_PARENT
-                            )
-                        )
-                        hideSystemBars()
-                        appendLog("[FS] Entrando a pantalla completa")
-                    }
-
-                    override fun onHideCustomView() {
-                        val view = customView
-                        if (view != null) {
-                            rootLayout.removeView(view)
-                        }
-                        customView = null
-                        customViewCallback = null
-                        hideSystemBars()
-                        appendLog("[FS] Saliendo de pantalla completa")
-                    }
-
                     override fun onConsoleMessage(cm: ConsoleMessage?): Boolean {
                         cm?.let {
                             val tag = it.messageLevel().name
@@ -151,7 +164,7 @@ class MainActivity : AppCompatActivity() {
                                 msg.contains("ruffle", true) ||
                                 msg.contains("wasm", true) ||
                                 msg.contains("swf", true) ||
-                                msg.contains("fullscreen", true)
+                                msg.contains("[CLICK]", true)
                             ) {
                                 appendLog("[$tag] $msg")
                             }
@@ -171,6 +184,9 @@ class MainActivity : AppCompatActivity() {
                         super.onPageFinished(view, url)
                         appendLog("[NAV] Done: $url")
                         injectFlashSpoofAndRuffle()
+                        if (kotlin.math.abs(pageZoom - 1.0f) >= 0.01f) {
+                            applyPageZoom(pageZoom)
+                        }
                         forceRuffleScan()
                     }
 
@@ -292,19 +308,14 @@ class MainActivity : AppCompatActivity() {
             }
             root.addView(touchPad)
 
-            // Cursor visual en pantalla
-            cursorView = TextView(this).apply {
-                text = "↖"
-                textSize = 18f
-                setTextColor(Color.YELLOW)
-                setShadowLayer(4f, 1f, 1f, Color.BLACK)
+            // Cursor visual exacto (la punta coincide con cursorX, cursorY)
+            cursorView = CursorPointerView(this).apply {
                 layoutParams = FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.WRAP_CONTENT,
                     FrameLayout.LayoutParams.WRAP_CONTENT
                 )
-                x = cursorX
-                y = cursorY
             }
+            updateCursorPosition()
             root.addView(cursorView)
 
             touchPad.setOnTouchListener { _, event ->
@@ -319,12 +330,11 @@ class MainActivity : AppCompatActivity() {
                         lastTouchX = event.x
                         lastTouchY = event.y
 
-                        val maxX = (root.width - 20).coerceAtLeast(1).toFloat()
-                        val maxY = (root.height - 20).coerceAtLeast(1).toFloat()
+                        val maxX = (root.width - 1).coerceAtLeast(1).toFloat()
+                        val maxY = (root.height - 1).coerceAtLeast(1).toFloat()
                         cursorX = (cursorX + dx).coerceIn(0f, maxX)
                         cursorY = (cursorY + dy).coerceIn(0f, maxY)
-                        cursorView.x = cursorX
-                        cursorView.y = cursorY
+                        updateCursorPosition()
 
                         dispatchJsMouse("mousemove", cursorX, cursorY)
                     }
@@ -347,7 +357,7 @@ class MainActivity : AppCompatActivity() {
                     dp(160),
                     Gravity.TOP
                 ).apply {
-                    setMargins(dp(6), dp(6), dp(96), 0)
+                    setMargins(dp(6), dp(6), dp(130), 0)
                 }
                 addView(logText)
             }
@@ -379,14 +389,48 @@ class MainActivity : AppCompatActivity() {
             val btnMode = makeHudButton("Modo: Ratón")
             val btnClick = makeHudButton("CLIC")
             val btnDrag = makeHudButton("Arrastrar: OFF")
-            val btnZoomIn = makeHudButton("Zoom +")
-            val btnZoomOut = makeHudButton("Zoom -")
-            val btnReload = makeHudButton("Recargar")
-            val btnClearCache = makeHudButton("Limpiar caché")
-            val btnClearAll = makeHudButton("Limpiar todo")
-            val btnDebug = makeHudButton("Debug")
+            btnDragRef = btnDrag
+
+            // Fila de Zoom literal de la página (más chica / más grande)
+            val pageZoomRow = makeHudRow()
+            val btnPageZoomOut = makeHudButton("Pág -", sideMarginDp = 1)
+            btnPageZoomReset = makeHudButton("100%", sideMarginDp = 1)
+            val btnPageZoomIn = makeHudButton("Pág +", sideMarginDp = 1)
+            pageZoomRow.addView(btnPageZoomOut)
+            pageZoomRow.addView(btnPageZoomReset)
+            pageZoomRow.addView(btnPageZoomIn)
+
+            // Fila de Zoom de la rueda del ratón (cámara del mapa dentro de Flash)
+            val mapZoomRow = makeHudRow()
+            val btnWheelOut = makeHudButton("Mapa -", sideMarginDp = 1)
+            val btnWheelIn = makeHudButton("Mapa +", sideMarginDp = 1)
+            mapZoomRow.addView(btnWheelOut)
+            mapZoomRow.addView(btnWheelIn)
+
+            // Fila de Recargar / Debug
+            val utilRow = makeHudRow()
+            val btnReload = makeHudButton("Recargar", sideMarginDp = 1)
+            val btnDebug = makeHudButton("Debug", sideMarginDp = 1)
+            utilRow.addView(btnReload)
+            utilRow.addView(btnDebug)
+
+            // Botones para limpiar caché
+            val clearRow = makeHudRow()
+            val btnClearCache = makeHudButton("Caché", sideMarginDp = 1).apply {
+                background = makeButtonBg("#B32B241A", "#80FFD280")
+            }
+            val btnClearAll = makeHudButton("Limpiar todo", sideMarginDp = 1).apply {
+                background = makeButtonBg("#B32B1A1D", "#80FF9999")
+            }
+            clearRow.addView(btnClearCache)
+            clearRow.addView(btnClearAll)
 
             btnMode.setOnClickListener {
+                if (isDragging) {
+                    isDragging = false
+                    dispatchJsMouse("mouseup", cursorX, cursorY)
+                    btnDrag.text = "Arrastrar: OFF"
+                }
                 mouseMode = !mouseMode
                 if (mouseMode) {
                     touchPad.visibility = View.VISIBLE
@@ -412,14 +456,31 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            btnZoomIn.setOnClickListener { dispatchJsWheel(-120, cursorX, cursorY) }
-            btnZoomOut.setOnClickListener { dispatchJsWheel(120, cursorX, cursorY) }
+            btnPageZoomOut.setOnClickListener { applyPageZoom(pageZoom - 0.1f) }
+            btnPageZoomIn.setOnClickListener { applyPageZoom(pageZoom + 0.1f) }
+            btnPageZoomReset.setOnClickListener { applyPageZoom(1.0f) }
+
+            btnWheelIn.setOnClickListener { dispatchJsWheel(-120, cursorX, cursorY) }
+            btnWheelOut.setOnClickListener { dispatchJsWheel(120, cursorX, cursorY) }
+
             btnReload.setOnClickListener {
-                exitFullscreenIfActive()
+                isDragging = false
+                btnDrag.text = "Arrastrar: OFF"
                 webView?.reload()
             }
+
             btnClearCache.setOnClickListener { clearWebCacheOnly() }
-            btnClearAll.setOnClickListener { clearAllDataAndCookies() }
+
+            btnClearAll.setOnClickListener {
+                AlertDialog.Builder(this)
+                    .setTitle("Limpiar todo")
+                    .setMessage("¿Borrar caché, cookies, historial y datos de sesión de la página? Tendrás que volver a iniciar sesión.")
+                    .setPositiveButton("Limpiar") { _, _ ->
+                        clearAllDataAndCookies()
+                    }
+                    .setNegativeButton("Cancelar", null)
+                    .show()
+            }
 
             btnDebug.setOnClickListener {
                 showDebug = !showDebug
@@ -432,12 +493,10 @@ class MainActivity : AppCompatActivity() {
             controls.addView(btnMode)
             controls.addView(btnClick)
             controls.addView(btnDrag)
-            controls.addView(btnZoomIn)
-            controls.addView(btnZoomOut)
-            controls.addView(btnReload)
-            controls.addView(btnClearCache)
-            controls.addView(btnClearAll)
-            controls.addView(btnDebug)
+            controls.addView(pageZoomRow)
+            controls.addView(mapZoomRow)
+            controls.addView(utilRow)
+            controls.addView(clearRow)
             root.addView(controlsScroll)
 
             setContentView(root)
@@ -455,39 +514,94 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun updateCursorPosition() {
+        cursorView.x = cursorX - cursorTipOffset
+        cursorView.y = cursorY - cursorTipOffset
+    }
+
     private fun dp(value: Int): Int {
         return (value * resources.displayMetrics.density).toInt()
     }
 
-    private fun exitFullscreenIfActive(): Boolean {
-        val view = customView
-        val callback = customViewCallback
-        if (view != null) {
-            customView = null
-            customViewCallback = null
-            rootLayout.removeView(view)
-            try {
-                callback?.onCustomViewHidden()
-            } catch (_: Exception) { }
-            hideSystemBars()
-            appendLog("[FS] Cerrado")
-            return true
+    private fun makeButtonBg(fillHex: String, strokeHex: String): GradientDrawable {
+        return GradientDrawable().apply {
+            setColor(Color.parseColor(fillHex))
+            cornerRadius = dp(6).toFloat()
+            setStroke(dp(1).coerceAtLeast(1), Color.parseColor(strokeHex))
         }
-        return false
+    }
+
+    private fun makeHudRow(): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+    }
+
+    private fun applyPageZoom(targetZoom: Float) {
+        val clamped = ((targetZoom * 10f).roundToInt() / 10f).coerceIn(0.5f, 2.0f)
+        pageZoom = clamped
+        val percent = (clamped * 100f).roundToInt()
+        btnPageZoomReset.text = "$percent%"
+        val zStr = String.format(Locale.US, "%.2f", clamped)
+        val js = """
+            (function(){
+                var z = $zStr;
+                var root = document.documentElement;
+                if (!root) return;
+                if (Math.abs(z - 1.0) < 0.01) {
+                    root.style.zoom = '';
+                    root.style.width = '';
+                    root.style.minHeight = '';
+                    if (document.body && document.body.dataset.origOverflow !== undefined) {
+                        document.body.style.overflow = document.body.dataset.origOverflow;
+                        delete document.body.dataset.origOverflow;
+                    }
+                } else {
+                    if (document.body && document.body.dataset.origOverflow === undefined) {
+                        document.body.dataset.origOverflow = document.body.style.overflow || '';
+                    }
+                    root.style.width = '';
+                    root.style.minHeight = '';
+                    root.style.zoom = String(z);
+                    if (z < 1.0) {
+                        var r = root.getBoundingClientRect();
+                        if (r.width > 0 && r.width < window.innerWidth - 2) {
+                            root.style.width = (100 / z) + '%';
+                        }
+                        if (r.height > 0 && r.height < window.innerHeight - 2) {
+                            root.style.minHeight = (100 / z) + '%';
+                        }
+                    } else if (document.body) {
+                        document.body.style.overflow = 'auto';
+                    }
+                }
+                window.dispatchEvent(new Event('resize'));
+            })();
+        """.trimIndent()
+        webView?.evaluateJavascript(js, null)
+        appendLog("[ZOOM] Página al $percent%")
     }
 
     private fun clearWebCacheOnly() {
-        exitFullscreenIfActive()
+        isDragging = false
+        btnDragRef.text = "Arrastrar: OFF"
         ruffleVersionToken++
         cachedRuffleJs = null
         isDownloadingRuffle = false
         webView?.clearCache(true)
         appendLog("[CACHE] Caché y copia de Ruffle limpiados (sesión conservada)")
+        Toast.makeText(this, "Caché limpiado (sesión conservada)", Toast.LENGTH_SHORT).show()
         webView?.reload()
     }
 
     private fun clearAllDataAndCookies() {
-        exitFullscreenIfActive()
+        isDragging = false
+        btnDragRef.text = "Arrastrar: OFF"
         ruffleVersionToken++
         cachedRuffleJs = null
         isDownloadingRuffle = false
@@ -495,6 +609,7 @@ class MainActivity : AppCompatActivity() {
         wv?.stopLoading()
         wv?.clearCache(true)
         wv?.clearHistory()
+        @Suppress("DEPRECATION")
         wv?.clearFormData()
         try {
             WebStorage.getInstance().deleteAllData()
@@ -507,6 +622,7 @@ class MainActivity : AppCompatActivity() {
                 } catch (_: Exception) { }
                 runOnUiThread {
                     appendLog("[CACHE] Caché, cookies y datos limpiados")
+                    Toast.makeText(this, "Caché, cookies y datos limpiados", Toast.LENGTH_SHORT).show()
                     wv?.loadUrl("https://galaxylifegame.net")
                 }
             }
@@ -525,7 +641,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun makeHudButton(label: String): Button {
+    private fun makeHudButton(label: String, sideMarginDp: Int = 0): Button {
         return Button(this).apply {
             text = label
             textSize = 9.5f
@@ -537,29 +653,34 @@ class MainActivity : AppCompatActivity() {
             minHeight = 0
             minimumHeight = 0
             gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#B31A1D24"))
-                cornerRadius = dp(6).toFloat()
-                setStroke(dp(1).coerceAtLeast(1), Color.parseColor("#66FFFFFF"))
-            }
+            background = makeButtonBg("#B31A1D24", "#66FFFFFF")
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                setMargins(0, dp(2), 0, dp(2))
+                setMargins(dp(sideMarginDp), dp(2), dp(sideMarginDp), dp(2))
             }
-            setPadding(dp(8), dp(4), dp(8), dp(4))
+            setPadding(dp(7), dp(4), dp(7), dp(4))
         }
     }
 
-    private fun toCssCoords(rawX: Float, rawY: Float): Pair<Float, Float> {
-        val density = resources.displayMetrics.density
-        return Pair(rawX / density, rawY / density)
+    private fun toViewportFractions(rawX: Float, rawY: Float): Pair<String, String> {
+        val wv = webView
+        val w = (wv?.width ?: 1).coerceAtLeast(1).toFloat()
+        val h = (wv?.height ?: 1).coerceAtLeast(1).toFloat()
+        val fx = (rawX / w).coerceIn(0f, 1f)
+        val fy = (rawY / h).coerceIn(0f, 1f)
+        return Pair(
+            String.format(Locale.US, "%.6f", fx),
+            String.format(Locale.US, "%.6f", fy)
+        )
     }
 
     private fun dispatchJsMouse(type: String, rawX: Float, rawY: Float) {
-        val (x, y) = toCssCoords(rawX, rawY)
+        val (fxStr, fyStr) = toViewportFractions(rawX, rawY)
         val buttons = if (isDragging || type == "mousedown") 1 else 0
+        val detail = if (type == "mousemove") 0 else 1
+        val pressure = if (buttons == 1) "0.5" else "0"
         val pointerType = when (type) {
             "mousemove" -> "pointermove"
             "mousedown" -> "pointerdown"
@@ -567,59 +688,148 @@ class MainActivity : AppCompatActivity() {
         }
         val js = """
             (function(){
-                var el = document.elementFromPoint($x, $y) || document.body;
-                if (el && el.shadowRoot) {
-                    var inner = el.shadowRoot.elementFromPoint($x, $y);
-                    if (inner) el = inner;
+                var vv = window.visualViewport;
+                var x = vv ? (vv.offsetLeft + $fxStr * vv.width) : ($fxStr * window.innerWidth);
+                var y = vv ? (vv.offsetTop + $fyStr * vv.height) : ($fyStr * window.innerHeight);
+                var el = document.elementFromPoint(x, y) || document.body || document.documentElement;
+                var guard = 0;
+                while (el && el.shadowRoot && guard < 10) {
+                    var inner = el.shadowRoot.elementFromPoint(x, y);
+                    if (!inner || inner === el) break;
+                    el = inner;
+                    guard++;
                 }
                 if (!el) return;
-                var opts = {bubbles:true, cancelable:true, view:window, clientX:$x, clientY:$y, button:0, buttons:$buttons};
-                el.dispatchEvent(new PointerEvent('$pointerType', opts));
-                el.dispatchEvent(new MouseEvent('$type', opts));
+                var base = {
+                    bubbles:true, cancelable:true, composed:true, view:window,
+                    clientX:x, clientY:y, screenX:x, screenY:y,
+                    button:0, buttons:$buttons, detail:$detail
+                };
+                var pOpts = Object.assign({}, base, {
+                    pointerId:1, pointerType:'mouse', isPrimary:true,
+                    width:1, height:1, pressure:$pressure
+                });
+                if ('$type' === 'mousemove' && window.__lastHoverEl && window.__lastHoverEl !== el) {
+                    var oldEl = window.__lastHoverEl;
+                    try {
+                        oldEl.dispatchEvent(new PointerEvent('pointerout', pOpts));
+                        oldEl.dispatchEvent(new MouseEvent('mouseout', base));
+                        el.dispatchEvent(new PointerEvent('pointerover', pOpts));
+                        el.dispatchEvent(new MouseEvent('mouseover', base));
+                    } catch(_) {}
+                }
+                window.__lastHoverEl = el;
+                var notCanceled = el.dispatchEvent(new PointerEvent('$pointerType', pOpts));
+                if (notCanceled || el.tagName !== 'CANVAS') {
+                    el.dispatchEvent(new MouseEvent('$type', base));
+                }
             })();
         """.trimIndent()
         webView?.evaluateJavascript(js, null)
     }
 
     private fun dispatchJsClick(rawX: Float, rawY: Float) {
-        val (x, y) = toCssCoords(rawX, rawY)
+        val (fxStr, fyStr) = toViewportFractions(rawX, rawY)
+        val debugFlag = if (showDebug) "true" else "false"
         val js = """
             (function(){
-                var el = document.elementFromPoint($x, $y) || document.body;
-                if (el && el.shadowRoot) {
-                    var inner = el.shadowRoot.elementFromPoint($x, $y);
-                    if (inner) el = inner;
+                var vv = window.visualViewport;
+                var x = vv ? (vv.offsetLeft + $fxStr * vv.width) : ($fxStr * window.innerWidth);
+                var y = vv ? (vv.offsetTop + $fyStr * vv.height) : ($fyStr * window.innerHeight);
+                var el = document.elementFromPoint(x, y) || document.body || document.documentElement;
+                var guard = 0;
+                while (el && el.shadowRoot && guard < 10) {
+                    var inner = el.shadowRoot.elementFromPoint(x, y);
+                    if (!inner || inner === el) break;
+                    el = inner;
+                    guard++;
                 }
                 if (!el) return;
-                var downOpts = {bubbles:true, cancelable:true, view:window, clientX:$x, clientY:$y, button:0, buttons:1};
-                var upOpts = {bubbles:true, cancelable:true, view:window, clientX:$x, clientY:$y, button:0, buttons:0};
-                el.dispatchEvent(new PointerEvent('pointermove', upOpts));
-                el.dispatchEvent(new MouseEvent('mousemove', upOpts));
-                el.dispatchEvent(new PointerEvent('pointerdown', downOpts));
-                el.dispatchEvent(new MouseEvent('mousedown', downOpts));
+                var upBase = {
+                    bubbles:true, cancelable:true, composed:true, view:window,
+                    clientX:x, clientY:y, screenX:x, screenY:y,
+                    button:0, buttons:0, detail:0
+                };
+                var downBase = {
+                    bubbles:true, cancelable:true, composed:true, view:window,
+                    clientX:x, clientY:y, screenX:x, screenY:y,
+                    button:0, buttons:1, detail:1
+                };
+                var releaseBase = {
+                    bubbles:true, cancelable:true, composed:true, view:window,
+                    clientX:x, clientY:y, screenX:x, screenY:y,
+                    button:0, buttons:0, detail:1
+                };
+                var upP = Object.assign({}, upBase, {
+                    pointerId:1, pointerType:'mouse', isPrimary:true, width:1, height:1, pressure:0
+                });
+                var downP = Object.assign({}, downBase, {
+                    pointerId:1, pointerType:'mouse', isPrimary:true, width:1, height:1, pressure:0.5
+                });
+                var releaseP = Object.assign({}, releaseBase, {
+                    pointerId:1, pointerType:'mouse', isPrimary:true, width:1, height:1, pressure:0
+                });
+
+                try {
+                    if (el.tagName === 'CANVAS' && document.activeElement !== el && typeof el.focus === 'function') {
+                        el.focus({preventScroll:true});
+                    }
+                } catch(_) {}
+
+                if (window.__lastHoverEl && window.__lastHoverEl !== el) {
+                    try {
+                        window.__lastHoverEl.dispatchEvent(new PointerEvent('pointerout', upP));
+                        window.__lastHoverEl.dispatchEvent(new MouseEvent('mouseout', upBase));
+                    } catch(_) {}
+                }
+                window.__lastHoverEl = el;
+                el.dispatchEvent(new PointerEvent('pointerover', upP));
+                el.dispatchEvent(new MouseEvent('mouseover', upBase));
+                el.dispatchEvent(new PointerEvent('pointermove', upP));
+                el.dispatchEvent(new MouseEvent('mousemove', upBase));
+
                 setTimeout(function(){
-                    el.dispatchEvent(new PointerEvent('pointerup', upOpts));
-                    el.dispatchEvent(new MouseEvent('mouseup', upOpts));
-                    el.dispatchEvent(new MouseEvent('click', upOpts));
-                }, 45);
+                    var pdAllowed = el.dispatchEvent(new PointerEvent('pointerdown', downP));
+                    if (pdAllowed || el.tagName !== 'CANVAS') {
+                        el.dispatchEvent(new MouseEvent('mousedown', downBase));
+                    }
+                    setTimeout(function(){
+                        var puAllowed = el.dispatchEvent(new PointerEvent('pointerup', releaseP));
+                        if (puAllowed || el.tagName !== 'CANVAS') {
+                            el.dispatchEvent(new MouseEvent('mouseup', releaseBase));
+                            el.dispatchEvent(new MouseEvent('click', releaseBase));
+                        }
+                        if ($debugFlag) {
+                            var sc = vv ? vv.scale.toFixed(2) : '1.00';
+                            console.warn('[CLICK] tag=' + el.tagName + ' xy=' + Math.round(x) + ',' + Math.round(y) +
+                                ' vvScale=' + sc + ' pdAllow=' + pdAllowed + ' puAllow=' + puAllowed);
+                        }
+                    }, 85);
+                }, 20);
             })();
         """.trimIndent()
         webView?.evaluateJavascript(js, null)
     }
 
     private fun dispatchJsWheel(deltaY: Int, rawX: Float, rawY: Float) {
-        val (x, y) = toCssCoords(rawX, rawY)
+        val (fxStr, fyStr) = toViewportFractions(rawX, rawY)
         val js = """
             (function(){
-                var el = document.elementFromPoint($x, $y) || document.body;
-                if (el && el.shadowRoot) {
-                    var inner = el.shadowRoot.elementFromPoint($x, $y);
-                    if (inner) el = inner;
+                var vv = window.visualViewport;
+                var x = vv ? (vv.offsetLeft + $fxStr * vv.width) : ($fxStr * window.innerWidth);
+                var y = vv ? (vv.offsetTop + $fyStr * vv.height) : ($fyStr * window.innerHeight);
+                var el = document.elementFromPoint(x, y) || document.body || document.documentElement;
+                var guard = 0;
+                while (el && el.shadowRoot && guard < 10) {
+                    var inner = el.shadowRoot.elementFromPoint(x, y);
+                    if (!inner || inner === el) break;
+                    el = inner;
+                    guard++;
                 }
                 if (!el) return;
                 el.dispatchEvent(new WheelEvent('wheel', {
-                    bubbles:true, cancelable:true, view:window,
-                    clientX:$x, clientY:$y, deltaY:$deltaY, deltaMode:0
+                    bubbles:true, cancelable:true, composed:true, view:window,
+                    clientX:x, clientY:y, screenX:x, screenY:y, deltaY:$deltaY, deltaMode:0
                 }));
             })();
         """.trimIndent()
@@ -639,7 +849,6 @@ class MainActivity : AppCompatActivity() {
                         letterbox: "on",
                         polyfills: true,
                         allowScriptAccess: true,
-                        allowFullscreen: true,
                         openUrlMode: "allow"
                     };
 
@@ -726,14 +935,8 @@ class MainActivity : AppCompatActivity() {
                     letterbox: "on",
                     polyfills: true,
                     allowScriptAccess: true,
-                    allowFullscreen: true,
                     openUrlMode: "allow"
                 };
-                try {
-                    document.querySelectorAll('object, embed').forEach(function(el) {
-                        el.setAttribute('allowfullscreen', 'true');
-                    });
-                } catch(_) {}
                 $ruffleCode
                 console.warn('Ruffle inyectado directo OK (publicPath self)');
 
@@ -745,7 +948,7 @@ class MainActivity : AppCompatActivity() {
 
                         if (!already && (obj || onGamePage) && window.RufflePlayer && window.RufflePlayer.newest) {
                             var swfUrl = 'https://cdn.galaxylifegame.net/Star.swf';
-                            var loadOpts = { url: swfUrl, allowFullscreen: true };
+                            var loadOpts = { url: swfUrl };
 
                             if (obj) {
                                 var attrUrl = obj.getAttribute('data') || obj.getAttribute('src');
@@ -794,9 +997,12 @@ class MainActivity : AppCompatActivity() {
         val js = """
             (function(){
                 var objs = document.querySelectorAll('object, embed, ruffle-object, ruffle-embed, ruffle-player, iframe');
-                console.warn('SWF/Container count: ' + objs.length + ' fsEnabled=' + document.fullscreenEnabled);
+                var vv = window.visualViewport;
+                var infoVV = vv ? ('vv=' + Math.round(vv.width) + 'x' + Math.round(vv.height) + '@' + vv.scale.toFixed(2)) : 'vv=none';
+                console.warn('SWF/Container count: ' + objs.length + ' ' + infoVV + ' zoom=' + (document.documentElement.style.zoom || '1'));
                 objs.forEach(function(el, i) {
-                    var info = el.tagName + ' src=' + (el.src || el.data || '') + ' allowFS=' + el.getAttribute('allowfullscreen');
+                    var r = el.getBoundingClientRect();
+                    var info = el.tagName + ' ' + Math.round(r.width) + 'x' + Math.round(r.height) + ' src=' + (el.src || el.data || '');
                     console.warn('[' + i + '] ' + info);
                 });
             })();
@@ -820,7 +1026,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onBackPressed() {
-        if (exitFullscreenIfActive()) return
         val wv = webView
         if (wv != null && wv.canGoBack()) {
             wv.goBack()
