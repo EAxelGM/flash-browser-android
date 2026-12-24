@@ -446,6 +446,7 @@ class MainActivity : AppCompatActivity() {
                             window.__ruffleInjected = true;
                             window.RufflePlayer = window.RufflePlayer || {};
                             window.RufflePlayer.config = {
+                                publicPath: "https://cdn.jsdelivr.net/npm/@ruffle-rs/ruffle/",
                                 autoplay: "on",
                                 unmuteOverlay: "hidden",
                                 quality: "medium",
@@ -456,6 +457,27 @@ class MainActivity : AppCompatActivity() {
                             };
                             $ruffleCode
                             console.warn('Ruffle inyectado directo OK (sin CSP)');
+
+                            // Forzar reemplazo si el <OBJECT> no se convirtió automáticamente
+                            setTimeout(function() {
+                                try {
+                                    var obj = document.querySelector('object');
+                                    var already = document.querySelector('ruffle-object, ruffle-embed, ruffle-player');
+                                    if (!already && obj && window.RufflePlayer && window.RufflePlayer.newest) {
+                                        var ruffle = window.RufflePlayer.newest();
+                                        var player = ruffle.createPlayer();
+                                        player.style.width = '100%';
+                                        player.style.height = '100%';
+                                        obj.parentNode.replaceChild(player, obj);
+                                        player.load('https://cdn.galaxylifegame.net/Star.swf');
+                                        console.warn('Forzado ruffle.createPlayer() con Star.swf');
+                                    } else {
+                                        console.warn('Estado: already=' + !!already + ' obj=' + !!obj + ' RP=' + !!(window.RufflePlayer && window.RufflePlayer.newest));
+                                    }
+                                } catch(e) {
+                                    console.error('Force load err: ' + e);
+                                }
+                            }, 1500);
                         }
                     """.trimIndent()
                     webView?.evaluateJavascript(initJs, null)
