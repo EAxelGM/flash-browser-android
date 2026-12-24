@@ -458,26 +458,34 @@ class MainActivity : AppCompatActivity() {
                             $ruffleCode
                             console.warn('Ruffle inyectado directo OK (sin CSP)');
 
-                            // Forzar reemplazo si el <OBJECT> no se convirtió automáticamente
+                                                        // Forzar carga de Star.swf aunque el <object> ya no exista
                             setTimeout(function() {
                                 try {
-                                    var obj = document.querySelector('object');
                                     var already = document.querySelector('ruffle-object, ruffle-embed, ruffle-player');
-                                    if (!already && obj && window.RufflePlayer && window.RufflePlayer.newest) {
+                                    if (!already && window.RufflePlayer && window.RufflePlayer.newest) {
+                                        var obj = document.querySelector('object, embed');
                                         var ruffle = window.RufflePlayer.newest();
                                         var player = ruffle.createPlayer();
                                         player.style.width = '100%';
                                         player.style.height = '100%';
-                                        obj.parentNode.replaceChild(player, obj);
+                                        if (obj && obj.parentNode) {
+                                            obj.parentNode.replaceChild(player, obj);
+                                        } else {
+                                            player.style.position = 'fixed';
+                                            player.style.top = '0';
+                                            player.style.left = '0';
+                                            player.style.zIndex = '5';
+                                            document.body.appendChild(player);
+                                        }
                                         player.load('https://cdn.galaxylifegame.net/Star.swf');
-                                        console.warn('Forzado ruffle.createPlayer() con Star.swf');
+                                        console.warn('Forzado Star.swf OK (obj=' + !!obj + ')');
                                     } else {
-                                        console.warn('Estado: already=' + !!already + ' obj=' + !!obj + ' RP=' + !!(window.RufflePlayer && window.RufflePlayer.newest));
+                                        console.warn('Ya existe player=' + !!already);
                                     }
                                 } catch(e) {
                                     console.error('Force load err: ' + e);
                                 }
-                            }, 1500);
+                            }, 2000);
                         }
                     """.trimIndent()
                     webView?.evaluateJavascript(initJs, null)
