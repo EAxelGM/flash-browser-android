@@ -118,6 +118,37 @@ class MainActivity : AppCompatActivity() {
                             appendLog("[NET_ERR] ${request.url} -> ${error?.description}")
                         }
                     }
+
+                    override fun shouldInterceptRequest(
+                        view: WebView?,
+                        request: WebResourceRequest?
+                    ): android.webkit.WebResourceResponse? {
+                        val urlStr = request?.url?.toString() ?: return null
+                        if (urlStr.contains("cdn.jsdelivr.net/npm/@ruffle-rs/ruffle/") && urlStr.endsWith(".wasm")) {
+                            return try {
+                                val conn = java.net.URL(urlStr).openConnection() as java.net.HttpURLConnection
+                                conn.connectTimeout = 10000
+                                conn.readTimeout = 15000
+                                val inputStream = conn.inputStream
+                                val headers = mapOf(
+                                    "Access-Control-Allow-Origin" to "*",
+                                    "Cross-Origin-Resource-Policy" to "cross-origin"
+                                )
+                                android.webkit.WebResourceResponse(
+                                    "application/wasm",
+                                    "UTF-8",
+                                    200,
+                                    "OK",
+                                    headers,
+                                    inputStream
+                                )
+                            } catch (e: Exception) {
+                                appendLog("[WASM_ERR] ${e.message}")
+                                null
+                            }
+                        }
+                        return super.shouldInterceptRequest(view, request)
+                    }
                 }
             }
             webView = wv
