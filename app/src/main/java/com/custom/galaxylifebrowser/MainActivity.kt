@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
@@ -34,11 +35,15 @@ import java.net.URL
 class MainActivity : AppCompatActivity() {
 
     private var webView: WebView? = null
+    private lateinit var rootLayout: FrameLayout
     private lateinit var touchPad: View
     private lateinit var cursorView: TextView
     private lateinit var logText: TextView
     private lateinit var logScroll: ScrollView
     private val logs = StringBuilder()
+
+    private var customFullscreenView: View? = null
+    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
 
     @Volatile
     private var cachedRuffleJs: String? = null
@@ -48,6 +53,7 @@ class MainActivity : AppCompatActivity() {
     private var mouseMode = true
     private var isDragging = false
     private var showDebug = false
+    private var controlsVisible = true
     private var cursorX = 500f
     private var cursorY = 300f
     private var lastTouchX = 0f
@@ -66,6 +72,7 @@ class MainActivity : AppCompatActivity() {
             val root = FrameLayout(this).apply {
                 setBackgroundColor(Color.BLACK)
             }
+            rootLayout = root
 
             val wv = WebView(this).apply {
                 layoutParams = FrameLayout.LayoutParams(
@@ -103,12 +110,46 @@ class MainActivity : AppCompatActivity() {
                                 tag == "WARNING" ||
                                 msg.contains("ruffle", true) ||
                                 msg.contains("wasm", true) ||
-                                msg.contains("swf", true)
+                                msg.contains("swf", true) ||
+                                msg.contains("fullscreen", true)
                             ) {
                                 appendLog("[$tag] $msg")
                             }
                         }
                         return super.onConsoleMessage(cm)
+                    }
+
+                    override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                        if (view == null) {
+                            callback?.onCustomViewHidden()
+                            return
+                        }
+                        if (customFullscreenView != null) {
+                            callback?.onCustomViewHidden()
+                            return
+                        }
+                        customFullscreenView = view
+                        customViewCallback = callback
+                        try {
+                            val insertIndex = (rootLayout.indexOfChild(this@apply) + 1)
+                                .coerceAtMost(rootLayout.childCount)
+                            rootLayout.addView(
+                                view,
+                                insertIndex,
+                                FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                            )
+                            hideSystemBars()
+                            appendLog("[FS] onShowCustomView")
+                        } catch (e: Exception) {
+                            appendLog("[FS_ERR] ${e.message}")
+                        }
+                    }
+
+                    override fun onHideCustomView() {
+                        hideCustomFullscreenView()
                     }
                 }
 
@@ -299,14 +340,14 @@ class MainActivity : AppCompatActivity() {
                     420,
                     Gravity.TOP
                 ).apply {
-                    setMargins(12, 12, 190, 0)
+                    setMargins(12, 12, dp(110), 0)
                 }
                 addView(logText)
             }
             root.addView(logScroll)
 
-            // Panel flotante de controles (derecha)
-            val controls = LinearLayout(this).apply {
+            // Contenedor principal del panel flotante (derecha)
+            val hudWrapper = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.END
                 layoutParams = FrameLayout.LayoutParams(
@@ -314,8 +355,27 @@ class MainActivity : AppCompatActivity() {
                     FrameLayout.LayoutParams.WRAP_CONTENT,
                     Gravity.END or Gravity.CENTER_VERTICAL
                 ).apply {
-                    setMargins(0, 0, 18, 0)
+                    setMargins(0, 0, dp(8), 0)
                 }
+            }
+
+            // Botón para ocultar / mostrar todos los controles
+            val btnToggleHud = makeHudButton("Ocultar").apply {
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#CC263238"))
+                    cornerRadius = 18f
+                    setStroke(2, Color.parseColor("#99FFFFFF"))
+                }
+            }
+
+            // Sub-panel con los botones que se pueden esconder
+            val buttonsContainer = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.END
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
             }
 
             val btnMode = makeHudButton("Modo: Ratón")
@@ -325,6 +385,26 @@ class MainActivity : AppCompatActivity() {
             val btnZoomOut = makeHudButton("Zoom -")
             val btnReload = makeHudButton("Recargar")
             val btnDebug = makeHudButton("Debug")
+
+            btnToggleHud.setOnClickListener {
+                controlsVisible = !controlsVisible
+                if (controlsVisible) {
+                    buttonsContainer.visibility = View.VISIBLE
+                    btnToggleHud.text = "Ocultar"
+                    btnToggleHud.textSize = 11f
+                    btnToggleHud.alpha = 1f
+                    btnToggleHud.setPadding(dp(10), dp(5), dp(10), dp(5))
+                    (hudWrapper.layoutParams as FrameLayout.LayoutParams).setMargins(0, 0, dp(8), 0)
+                } else {
+                    buttonsContainer.visibility = View.GONE
+                    btnToggleHud.text = "☰"
+                    btnToggleHud.textSize = 15f
+                    btnToggleHud.alpha = 0.55f
+                    btnToggleHud.setPadding(dp(10), dp(8), dp(10), dp(8))
+                    (hudWrapper.layoutParams as FrameLayout.LayoutParams).setMargins(0, 0, dp(4), 0)
+                }
+                hudWrapper.requestLayout()
+            }
 
             btnMode.setOnClickListener {
                 mouseMode = !mouseMode
@@ -364,14 +444,17 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            controls.addView(btnMode)
-            controls.addView(btnClick)
-            controls.addView(btnDrag)
-            controls.addView(btnZoomIn)
-            controls.addView(btnZoomOut)
-            controls.addView(btnReload)
-            controls.addView(btnDebug)
-            root.addView(controls)
+            buttonsContainer.addView(btnMode)
+            buttonsContainer.addView(btnClick)
+            buttonsContainer.addView(btnDrag)
+            buttonsContainer.addView(btnZoomIn)
+            buttonsContainer.addView(btnZoomOut)
+            buttonsContainer.addView(btnReload)
+            buttonsContainer.addView(btnDebug)
+
+            hudWrapper.addView(btnToggleHud)
+            hudWrapper.addView(buttonsContainer)
+            root.addView(hudWrapper)
 
             setContentView(root)
             hideSystemBars()
@@ -386,6 +469,25 @@ class MainActivity : AppCompatActivity() {
             }
             setContentView(errorText)
         }
+    }
+
+    private fun hideCustomFullscreenView() {
+        try {
+            customFullscreenView?.let { fsView ->
+                rootLayout.removeView(fsView)
+            }
+            customFullscreenView = null
+            customViewCallback?.onCustomViewHidden()
+            customViewCallback = null
+            hideSystemBars()
+            appendLog("[FS] onHideCustomView")
+        } catch (e: Exception) {
+            appendLog("[FS_HIDE_ERR] ${e.message}")
+        }
+    }
+
+    private fun dp(value: Int): Int {
+        return (value * resources.displayMetrics.density).toInt()
     }
 
     private fun appendLog(msg: String) {
@@ -403,6 +505,10 @@ class MainActivity : AppCompatActivity() {
             textSize = 11f
             setTextColor(Color.WHITE)
             isAllCaps = false
+            minWidth = 0
+            minimumWidth = 0
+            minHeight = 0
+            minimumHeight = 0
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#B31A1D24"))
                 cornerRadius = 18f
@@ -412,9 +518,9 @@ class MainActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                setMargins(0, 6, 0, 6)
+                setMargins(0, dp(3), 0, dp(3))
             }
-            setPadding(22, 10, 22, 10)
+            setPadding(dp(10), dp(5), dp(10), dp(5))
         }
     }
 
@@ -508,6 +614,168 @@ class MainActivity : AppCompatActivity() {
                         openUrlMode: "allow"
                     };
 
+                    // Polyfill de pantalla completa dentro del WebView:
+                    // evita que WebView/Chrome bloqueen requestFullscreen por clic sintético o falta de soporte
+                    if (!window.__fsPolyfillInstalled) {
+                        window.__fsPolyfillInstalled = true;
+                        var __fsInner = null;
+                        var __fsHost = null;
+                        var __fsPrevCss = '';
+                        var __fsPrevBodyOverflow = '';
+
+                        function __getFsHost(el) {
+                            try {
+                                var root = el && el.getRootNode ? el.getRootNode() : null;
+                                if (root && typeof ShadowRoot !== 'undefined' && root instanceof ShadowRoot && root.host) {
+                                    return root.host;
+                                }
+                            } catch (e) {}
+                            return el;
+                        }
+
+                        function __fireFsEvents(innerEl, hostEl) {
+                            try {
+                                if (innerEl && innerEl.dispatchEvent) {
+                                    innerEl.dispatchEvent(new Event('fullscreenchange', { bubbles: false }));
+                                    innerEl.dispatchEvent(new Event('webkitfullscreenchange', { bubbles: false }));
+                                }
+                                if (hostEl && hostEl !== innerEl && hostEl.dispatchEvent) {
+                                    hostEl.dispatchEvent(new Event('fullscreenchange', { bubbles: false }));
+                                    hostEl.dispatchEvent(new Event('webkitfullscreenchange', { bubbles: false }));
+                                }
+                                document.dispatchEvent(new Event('fullscreenchange', { bubbles: true }));
+                                document.dispatchEvent(new Event('webkitfullscreenchange', { bubbles: true }));
+                            } catch (e) {}
+                            try {
+                                window.dispatchEvent(new Event('resize'));
+                                setTimeout(function() {
+                                    try { window.dispatchEvent(new Event('resize')); } catch (e) {}
+                                }, 120);
+                            } catch (e) {}
+                        }
+
+                        function __exitPseudoFs() {
+                            try {
+                                var prevInner = __fsInner;
+                                var prevHost = __fsHost;
+                                if (prevHost && prevHost.style) {
+                                    prevHost.style.cssText = __fsPrevCss;
+                                }
+                                if (document.body) {
+                                    document.body.style.overflow = __fsPrevBodyOverflow;
+                                }
+                                __fsInner = null;
+                                __fsHost = null;
+                                __fsPrevCss = '';
+                                if (prevHost) {
+                                    console.warn('Fullscreen OFF');
+                                    __fireFsEvents(prevInner, prevHost);
+                                }
+                            } catch (e) {
+                                console.error('FS exit err: ' + e);
+                            }
+                            return Promise.resolve();
+                        }
+
+                        function __enterPseudoFs(el) {
+                            try {
+                                var host = __getFsHost(el);
+                                if (!host || !host.style) return Promise.resolve();
+                                if (__fsHost && __fsHost !== host) {
+                                    __exitPseudoFs();
+                                }
+                                if (!__fsHost) {
+                                    __fsPrevCss = host.style.cssText || '';
+                                    __fsPrevBodyOverflow = document.body ? (document.body.style.overflow || '') : '';
+                                }
+                                __fsInner = el;
+                                __fsHost = host;
+                                host.style.setProperty('position', 'fixed', 'important');
+                                host.style.setProperty('top', '0', 'important');
+                                host.style.setProperty('left', '0', 'important');
+                                host.style.setProperty('right', '0', 'important');
+                                host.style.setProperty('bottom', '0', 'important');
+                                host.style.setProperty('width', '100%', 'important');
+                                host.style.setProperty('height', '100%', 'important');
+                                host.style.setProperty('max-width', 'none', 'important');
+                                host.style.setProperty('max-height', 'none', 'important');
+                                host.style.setProperty('margin', '0', 'important');
+                                host.style.setProperty('padding', '0', 'important');
+                                host.style.setProperty('z-index', '999999', 'important');
+                                host.style.setProperty('background', '#000', 'important');
+                                if (document.body) {
+                                    document.body.style.setProperty('overflow', 'hidden', 'important');
+                                }
+                                console.warn('Fullscreen ON: ' + (host.tagName || 'el'));
+                                __fireFsEvents(el, host);
+                            } catch (e) {
+                                console.error('FS enter err: ' + e);
+                            }
+                            return Promise.resolve();
+                        }
+
+                        var fsEnterMethods = [
+                            'requestFullscreen',
+                            'webkitRequestFullscreen',
+                            'webkitRequestFullScreen',
+                            'mozRequestFullScreen',
+                            'msRequestFullscreen'
+                        ];
+                        fsEnterMethods.forEach(function(fnName) {
+                            try {
+                                Element.prototype[fnName] = function() {
+                                    return __enterPseudoFs(this);
+                                };
+                            } catch (e) {}
+                        });
+
+                        var fsExitMethods = [
+                            'exitFullscreen',
+                            'webkitExitFullscreen',
+                            'webkitCancelFullScreen',
+                            'mozCancelFullScreen',
+                            'msExitFullscreen'
+                        ];
+                        fsExitMethods.forEach(function(fnName) {
+                            try {
+                                document[fnName] = function() {
+                                    return __exitPseudoFs();
+                                };
+                                if (typeof Document !== 'undefined' && Document.prototype) {
+                                    Document.prototype[fnName] = function() {
+                                        return __exitPseudoFs();
+                                    };
+                                }
+                            } catch (e) {}
+                        });
+
+                        try {
+                            Object.defineProperty(document, 'fullscreenEnabled', { get: function() { return true; }, configurable: true });
+                            Object.defineProperty(document, 'webkitFullscreenEnabled', { get: function() { return true; }, configurable: true });
+                            Object.defineProperty(document, 'fullscreenElement', { get: function() { return __fsHost; }, configurable: true });
+                            Object.defineProperty(document, 'webkitFullscreenElement', { get: function() { return __fsHost; }, configurable: true });
+                            Object.defineProperty(document, 'fullscreen', { get: function() { return !!__fsHost; }, configurable: true });
+                            Object.defineProperty(document, 'webkitIsFullScreen', { get: function() { return !!__fsHost; }, configurable: true });
+                        } catch (e) {}
+
+                        try {
+                            if (typeof ShadowRoot !== 'undefined' && ShadowRoot.prototype) {
+                                Object.defineProperty(ShadowRoot.prototype, 'fullscreenElement', {
+                                    get: function() {
+                                        return (__fsInner && __fsInner.getRootNode && __fsInner.getRootNode() === this) ? __fsInner : null;
+                                    },
+                                    configurable: true
+                                });
+                            }
+                        } catch (e) {}
+
+                        document.addEventListener('keydown', function(e) {
+                            if (e.key === 'Escape' && __fsHost) {
+                                __exitPseudoFs();
+                            }
+                        });
+                    }
+
                     if (!navigator.mimeTypes || !navigator.mimeTypes['application/x-shockwave-flash']) {
                         const fakeMime = {
                             type: 'application/x-shockwave-flash',
@@ -528,7 +796,7 @@ class MainActivity : AppCompatActivity() {
                         const pluginsArr = [fakePlugin];
                         pluginsArr['Shockwave Flash'] = fakePlugin;
                         pluginsArr.item = function(i) { return i === 0 ? fakePlugin : null; };
-                        pluginsArr.namedItem = function(n) { return n === 'Shockwave Flash' ? fakePlugin : null; };
+                        pluginsArr.namedItem = function(n) { return n === 'application/x-shockwave-flash' ? fakePlugin : null; };
                         pluginsArr.refresh = function() {};
 
                         const mimesArr = [fakeMime];
@@ -673,7 +941,18 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) { }
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            hideSystemBars()
+        }
+    }
+
     override fun onBackPressed() {
+        if (customFullscreenView != null) {
+            hideCustomFullscreenView()
+            return
+        }
         val wv = webView
         if (wv != null && wv.canGoBack()) {
             wv.goBack()
