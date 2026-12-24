@@ -14,6 +14,7 @@ import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -26,6 +27,9 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import java.io.ByteArrayInputStream
+import java.net.HttpURLConnection
+import java.net.URL
 
 class MainActivity : AppCompatActivity() {
 
@@ -36,6 +40,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var logScroll: ScrollView
     private val logs = StringBuilder()
 
+    @Volatile
+    private var cachedRuffleJs: String? = null
+    @Volatile
+    private var isDownloadingRuffle = false
+
     private var mouseMode = true
     private var isDragging = false
     private var showDebug = false
@@ -43,6 +52,9 @@ class MainActivity : AppCompatActivity() {
     private var cursorY = 300f
     private var lastTouchX = 0f
     private var lastTouchY = 0f
+
+    private val desktopUserAgent =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,16 +90,22 @@ class MainActivity : AppCompatActivity() {
                     builtInZoomControls = true
                     displayZoomControls = false
                     mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                    userAgentString =
-                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+                    userAgentString = desktopUserAgent
                 }
 
                 webChromeClient = object : WebChromeClient() {
                     override fun onConsoleMessage(cm: ConsoleMessage?): Boolean {
                         cm?.let {
                             val tag = it.messageLevel().name
-                            if (tag == "ERROR" || tag == "WARNING" || it.message().contains("ruffle", true) || it.message().contains("swf", true)) {
-                                appendLog("[$tag] ${it.message()}")
+                            val msg = it.message()
+                            if (
+                                tag == "ERROR" ||
+                                tag == "WARNING" ||
+                                msg.contains("ruffle", true) ||
+                                msg.contains("wasm", true) ||
+                                msg.contains("swf", true)
+                            ) {
+                                appendLog("[$tag] $msg")
                             }
                         }
                         return super.onConsoleMessage(cm)
@@ -122,12 +140,20 @@ class MainActivity : AppCompatActivity() {
                     override fun shouldInterceptRequest(
                         view: WebView?,
                         request: WebResourceRequest?
-                    ): android.webkit.WebResourceResponse? {
+                    ): WebResourceResponse? {
                         val urlStr = request?.url?.toString() ?: return null
                         val method = request.method ?: "GET"
 
-                        if (urlStr.contains(".wasm") || urlStr.contains("Star.swf")) {
-                            appendLog("[INTERCEPT] $method $urlStr")
+                        if (urlStr.contains("/__ruffle__/") || urlStr.contains("Star.swf")) {
+                            val isRuffleAsset = urlStr.contains("/__ruffle__/")
+                            val targetUrl = if (isRuffleAsset) {
+                                val filePart = urlStr.substringAfter("/__ruffle__/").trimStart('/')
+                                "https://cdn.jsdelivr.net/npm/@ruffle-rs/ruffle/$filePart"
+                            } else {
+                                urlStr
+                            }
+                            appendLog("[INTERCEPT] $method -> $targetUrl")
+
                             val corsHeaders = mapOf(
                                 "Access-Control-Allow-Origin" to "*",
                                 "Access-Control-Allow-Methods" to "GET, POST, OPTIONS",
@@ -136,28 +162,57 @@ class MainActivity : AppCompatActivity() {
                             )
 
                             if (method.equals("OPTIONS", ignoreCase = true)) {
-                                return android.webkit.WebResourceResponse(
+                                return WebResourceResponse(
                                     "text/plain",
                                     "UTF-8",
                                     200,
                                     "OK",
                                     corsHeaders,
-                                    java.io.ByteArrayInputStream(ByteArray(0))
+                                    ByteArrayInputStream(ByteArray(0))
                                 )
                             }
 
                             return try {
-                                val conn = java.net.URL(urlStr).openConnection() as java.net.HttpURLConnection
+                                val conn = URL(targetUrl).openConnection() as HttpURLConnection
+                                conn.instanceFollowRedirects = true
                                 conn.connectTimeout = 10000
                                 conn.readTimeout = 20000
-                                val mime = if (urlStr.contains(".wasm")) "application/wasm" else "application/x-shockwave-flash"
-                                android.webkit.WebResourceResponse(
+                                conn.setRequestProperty("User-Agent", desktopUserAgent)
+                                conn.setRequestProperty("Accept", "*/*")
+
+                                if (!isRuffleAsset) {
+                                    request.requestHeaders?.forEach { (k, v) ->
+                                        if (k.equals("Referer", true) || k.equals("Origin", true)) {
+                                            conn.setRequestProperty(k, v)
+                                        }
+                                    }
+                                    CookieManager.getInstance().getCookie(targetUrl)?.let { cookie ->
+                                        conn.setRequestProperty("Cookie", cookie)
+                                    }
+                                }
+
+                                val code = conn.responseCode
+                                val mime = when {
+                                    targetUrl.contains(".wasm") -> "application/wasm"
+                                    targetUrl.contains(".js") -> "application/javascript"
+                                    targetUrl.contains(".swf") -> "application/x-shockwave-flash"
+                                    else -> conn.contentType?.substringBefore(";")?.trim()?.takeIf { it.isNotEmpty() } ?: "application/octet-stream"
+                                }
+                                val encoding = if (mime == "application/wasm" || mime == "application/x-shockwave-flash") {
+                                    null
+                                } else {
+                                    "UTF-8"
+                                }
+                                val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: ByteArrayInputStream(ByteArray(0)))
+                                appendLog("[INTERCEPT_OK] $code $mime -> $targetUrl")
+
+                                WebResourceResponse(
                                     mime,
-                                    "UTF-8",
-                                    200,
-                                    "OK",
+                                    encoding,
+                                    code,
+                                    conn.responseMessage?.takeIf { it.isNotBlank() } ?: "OK",
                                     corsHeaders,
-                                    conn.inputStream
+                                    stream
                                 )
                             } catch (e: Exception) {
                                 appendLog("[INTERCEPT_ERR] ${e.message}")
@@ -441,6 +496,18 @@ class MainActivity : AppCompatActivity() {
         val spoofJs = """
             (function(){
                 try {
+                    window.RufflePlayer = window.RufflePlayer || {};
+                    window.RufflePlayer.config = {
+                        publicPath: "https://galaxylifegame.net/__ruffle__/",
+                        autoplay: "on",
+                        unmuteOverlay: "hidden",
+                        quality: "medium",
+                        letterbox: "on",
+                        polyfills: true,
+                        allowScriptAccess: true,
+                        openUrlMode: "allow"
+                    };
+
                     if (!navigator.mimeTypes || !navigator.mimeTypes['application/x-shockwave-flash']) {
                         const fakeMime = {
                             type: 'application/x-shockwave-flash',
@@ -484,71 +551,103 @@ class MainActivity : AppCompatActivity() {
 
         webView?.evaluateJavascript(spoofJs, null)
 
-        // Descargar Ruffle desde Android (Kotlin) e inyectarlo directo para saltarse la CSP
+        val readyJs = cachedRuffleJs
+        if (readyJs != null) {
+            evalRufflePayload(readyJs)
+            return
+        }
+
+        if (isDownloadingRuffle) return
+        isDownloadingRuffle = true
+
         Thread {
             try {
-                val ruffleCode = java.net.URL("https://cdn.jsdelivr.net/npm/@ruffle-rs/ruffle/ruffle.js").readText()
-                runOnUiThread {
-                    val initJs = """
-                        if (!window.__ruffleInjected) {
-                            window.__ruffleInjected = true;
-                            window.RufflePlayer = window.RufflePlayer || {};
-                            window.RufflePlayer.config = {
-                                publicPath: "https://cdn.jsdelivr.net/npm/@ruffle-rs/ruffle/",
-                                autoplay: "on",
-                                unmuteOverlay: "hidden",
-                                quality: "medium",
-                                letterbox: "on",
-                                polyfills: true,
-                                allowScriptAccess: true,
-                                openUrlMode: "allow"
-                            };
-                            $ruffleCode
-                            console.warn('Ruffle inyectado directo OK (sin CSP)');
-
-                                                        // Forzar carga de Star.swf aunque el <object> ya no exista
-                            setTimeout(function() {
-                                try {
-                                    var already = document.querySelector('ruffle-object, ruffle-embed, ruffle-player');
-                                    if (!already && window.RufflePlayer && window.RufflePlayer.newest) {
-                                        var obj = document.querySelector('object, embed');
-                                        var ruffle = window.RufflePlayer.newest();
-                                        var player = ruffle.createPlayer();
-                                        player.style.width = '100%';
-                                        player.style.height = '100%';
-                                        if (obj && obj.parentNode) {
-                                            obj.parentNode.replaceChild(player, obj);
-                                        } else {
-                                            player.style.position = 'fixed';
-                                            player.style.top = '0';
-                                            player.style.left = '0';
-                                            player.style.zIndex = '5';
-                                            document.body.appendChild(player);
-                                        }
-                                        player.load('https://cdn.galaxylifegame.net/Star.swf');
-                                        console.warn('Forzado Star.swf OK (obj=' + !!obj + ')');
-                                    } else {
-                                        console.warn('Ya existe player=' + !!already);
-                                    }
-                                } catch(e) {
-                                    console.error('Force load err: ' + e);
-                                }
-                            }, 2000);
-                        }
-                    """.trimIndent()
-                    webView?.evaluateJavascript(initJs, null)
-                }
+                val ruffleCode = URL("https://cdn.jsdelivr.net/npm/@ruffle-rs/ruffle/ruffle.js").readText()
+                cachedRuffleJs = ruffleCode
+                isDownloadingRuffle = false
+                runOnUiThread { evalRufflePayload(ruffleCode) }
             } catch (e: Exception) {
+                isDownloadingRuffle = false
                 appendLog("[RUFFLE_DL_ERR] ${e.message}")
             }
         }.start()
     }
 
+    private fun evalRufflePayload(ruffleCode: String) {
+        val initJs = """
+            if (!window.__ruffleInjected) {
+                window.__ruffleInjected = true;
+                window.RufflePlayer = window.RufflePlayer || {};
+                window.RufflePlayer.config = {
+                    publicPath: "https://galaxylifegame.net/__ruffle__/",
+                    autoplay: "on",
+                    unmuteOverlay: "hidden",
+                    quality: "medium",
+                    letterbox: "on",
+                    polyfills: true,
+                    allowScriptAccess: true,
+                    openUrlMode: "allow"
+                };
+                $ruffleCode
+                console.warn('Ruffle inyectado directo OK (publicPath self)');
+
+                setTimeout(function() {
+                    try {
+                        var already = document.querySelector('ruffle-object, ruffle-embed, ruffle-player');
+                        var obj = document.querySelector('object, embed');
+                        var onGamePage = window.location.pathname.indexOf('/game') !== -1;
+
+                        if (!already && (obj || onGamePage) && window.RufflePlayer && window.RufflePlayer.newest) {
+                            var swfUrl = 'https://cdn.galaxylifegame.net/Star.swf';
+                            var loadOpts = { url: swfUrl };
+
+                            if (obj) {
+                                var attrUrl = obj.getAttribute('data') || obj.getAttribute('src');
+                                if (attrUrl) loadOpts.url = attrUrl;
+
+                                var params = obj.querySelectorAll('param');
+                                params.forEach(function(p) {
+                                    var name = (p.getAttribute('name') || '').toLowerCase();
+                                    var val = p.getAttribute('value') || '';
+                                    if (name === 'movie' && val) loadOpts.url = val;
+                                    if (name === 'flashvars' && val) loadOpts.parameters = val;
+                                    if (name === 'base' && val) loadOpts.base = val;
+                                });
+                            }
+
+                            var ruffle = window.RufflePlayer.newest();
+                            var player = ruffle.createPlayer();
+                            player.style.width = '100%';
+                            player.style.height = '100%';
+
+                            if (obj && obj.parentNode) {
+                                obj.parentNode.replaceChild(player, obj);
+                            } else {
+                                player.style.position = 'fixed';
+                                player.style.top = '0';
+                                player.style.left = '0';
+                                player.style.zIndex = '5';
+                                document.body.appendChild(player);
+                            }
+
+                            player.load(loadOpts);
+                            console.warn('Forzado Ruffle OK url=' + loadOpts.url + ' hasFlashvars=' + !!loadOpts.parameters);
+                        } else {
+                            console.warn('Sin fallback: already=' + !!already + ' obj=' + !!obj + ' onGamePage=' + onGamePage);
+                        }
+                    } catch(e) {
+                        console.error('Force load err: ' + e);
+                    }
+                }, 2500);
+            }
+        """.trimIndent()
+        webView?.evaluateJavascript(initJs, null)
+    }
 
     private fun forceRuffleScan() {
         val js = """
             (function(){
-                var objs = document.querySelectorAll('object, embed, ruffle-object, ruffle-embed, iframe');
+                var objs = document.querySelectorAll('object, embed, ruffle-object, ruffle-embed, ruffle-player, iframe');
                 console.warn('SWF/Container count: ' + objs.length);
                 objs.forEach(function(el, i) {
                     var info = el.tagName + ' src=' + (el.src || el.data || '');
